@@ -1,0 +1,70 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deployment-{{ include "conflictmgr.ns" . }}-conflictmgr
+  namespace: {{ include "conflictmgr.ns" . }}
+  labels:
+{{ include "conflictmgr.labels" . | indent 4 }}
+spec:
+  replicas: {{ .Values.conflictmgr.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: {{ include "conflictmgr.app" . }}
+      release: {{ .Release.Name }}
+  template:
+    metadata:
+      annotations:
+        # A new configuration (e.g. another CR mode) restarts the pod.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.conflictmgr.deployId }}
+        # Set by deploy/deploy.sh: every installation starts a new pod (new image, new CSV files).
+        conflictmgr/deploy-id: {{ . | quote }}
+        {{- end }}
+      labels:
+        app: {{ include "conflictmgr.app" . }}
+        release: {{ .Release.Name }}
+    spec:
+      hostname: conflictmgr
+      containers:
+        - name: conflictmgr
+          image: "{{ .Values.conflictmgr.image.registry }}/{{ .Values.conflictmgr.image.name }}:{{ .Values.conflictmgr.image.tag }}"
+          imagePullPolicy: {{ .Values.conflictmgr.imagePullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-env
+            - configMapRef:
+                name: {{ .Values.conflictmgr.dbaasConfigMap }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.conflictmgr.ports.http }}
+            - name: rmrroute
+              containerPort: {{ .Values.conflictmgr.ports.rmrRoute }}
+            - name: rmrdata
+              containerPort: {{ .Values.conflictmgr.ports.rmrData }}
+          volumeMounts:
+            - name: config
+              mountPath: /opt/ric/config
+            - name: results
+              mountPath: {{ .Values.conflictmgr.resultsHostPath }}
+          livenessProbe:
+            httpGet:
+              path: /ric/v1/health/alive
+              port: {{ .Values.conflictmgr.ports.http }}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /ric/v1/health/ready
+              port: {{ .Values.conflictmgr.ports.http }}
+            initialDelaySeconds: 5
+            periodSeconds: 15
+      volumes:
+        - name: config
+          configMap:
+            name: configmap-{{ include "conflictmgr.ns" . }}-conflictmgr-appconfig
+        - name: results
+          hostPath:
+            path: {{ .Values.conflictmgr.resultsHostPath }}
+            type: DirectoryOrCreate

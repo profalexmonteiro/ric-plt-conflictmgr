@@ -1,0 +1,113 @@
+# Conflict Manager of the Near-RT RIC platform (namespace ricplt), installed like the ric-dep
+# platform components (release r4-conflictmgr). deploy/deploy.sh wraps:
+#   helm upgrade --install r4-conflictmgr helm/conflictmgr -n ricplt \
+#     --set conflictmgr.controls.cmf.mode=priority --set 'conflictmgr.controls.cmf.priority={MRO,MLB}'
+# conflictmgr.controls is the "controls" section of the configuration (ric-plt-conflictmgr/README.md).
+# Run a single replica: detection is serialised in the process.
+# resultsHostPath: node directory mounted at the same path; must equal controls.results.directory.
+conflictmgr:
+  image:
+    registry: 127.0.0.1:5001
+    name: conflictmgr
+    tag: 1.0.0
+  imagePullPolicy: Always
+  replicaCount: 1
+  ports:
+    http: 8080
+    rmrData: 4560
+    rmrRoute: 4561
+  dbaasConfigMap: configmap-ricplt-dbaas-appconfig
+  resultsHostPath: /var/lib/conflictmgr/results
+  logLevel: 3
+  # Pod annotation; deploy/deploy.sh sets a new value on every run to restart the pod once.
+  deployId: ""
+  controls:
+    stateDuration: 5000
+    db:
+      backend: sdl
+      namespace: conflictmgr
+    cmf:
+      mode: priority
+      priority:
+      - MRO
+      - MLB
+      defaultControlTimespanMs: 500
+      maxClockSkewMs: 60000
+      implicitPenaltyMs: 0
+      historySize: 256
+      imcd:
+        # The evaluation of the paper runs DCD and ICD only ("ImCD is not applicable
+        # in the considered scenario"): PM data reported by the RAN is ignored.
+        enabled: false
+        retentionMs: 10000
+        occurrenceWindowMs: 300000
+        occurrenceThreshold: 2
+        minDecisions: 2
+        nodeScoped: true
+      pmon:
+        degradationThreshold: 0.1
+        warmupSamples: 5
+        ewmaAlpha: 0.2
+        kpis:
+        - attribute: AverageDLThroughputMbps
+          kpi: AverageDLThroughput
+          higherIsBetter: true
+        - attribute: AverageULThroughputMbps
+          kpi: AverageULThroughput
+          higherIsBetter: true
+        - attribute: QoS.MeanUeSatisfactionPermille
+          kpi: MeanUeSatisfaction
+          higherIsBetter: true
+      parameterGroups:
+      - groupName: CellAffectQoS
+        parameters:
+        - changeTarget: Cell
+          parameterName: TxPower
+        - changeTarget: Cell
+          parameterName: ElectricalTilt
+      - groupName: CellAffectHandoverBoundary
+        parameters:
+        - changeTarget: Cell
+          parameterName: ElectricalTilt
+        - changeTarget: Cell
+          parameterName: HOMeasurementOffset
+        - changeTarget: Cell
+          parameterName: TxPower
+        - changeTarget: Cell
+          parameterName: HOHysteresis
+        - changeTarget: Cell
+          parameterName: HOTimeToTrigger
+    results:
+      enabled: true
+      directory: /var/lib/conflictmgr/results
+      xapps:
+      - MRO
+      - MLB
+      usersPerBS: 20
+      cells:
+      - '1'
+      - '2'
+      - '3'
+      - '4'
+      - '5'
+      - '6'
+      - '7'
+      - '8'
+      - '9'
+      - '10'
+      - '11'
+      - '12'
+      - '13'
+      - '14'
+      - '15'
+      - '16'
+      - '17'
+      - '18'
+      - '19'
+      sampling: report
+      sampleIntervalMs: 1000
+      pingPongPeriodMs: 10000
+      initial:
+        cio: 0.0
+        hyst: 1.0
+        ttt: 0.08

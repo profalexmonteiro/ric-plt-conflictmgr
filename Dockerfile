@@ -27,22 +27,37 @@ ENV PATH=$DEFAULTPATH:/usr/local/go/bin:/opt/go/${GOVERSION}/bin:/root/go/bin
 
 RUN mkdir -p /go/src/conflictmgr
 WORKDIR /go/src/conflictmgr
-COPY config config
-COPY constants constants
-COPY main main
-COPY procedures procedures
 COPY go.sum go.sum
 COPY go.mod go.mod
-COPY conflictCache conflictCache
+RUN go mod download
+COPY cmf cmf
+COPY config config
+COPY constants constants
+COPY csvresults csvresults
+COPY main main
+COPY procedures procedures
+COPY sdlstore sdlstore
 RUN go mod vendor
-RUN go build -o conflictmgr  main/main.go
+RUN go test ./...
+RUN go build -o conflictmgr ./main
 
 FROM ubuntu:20.04
 RUN mkdir /conflict
 COPY  --from=conflictMgrbuild /go/src/conflictmgr/conflictmgr /conflict
+# Configuration: the Helm chart helm/conflictmgr (namespace ricplt) mounts config-file.json
+# rendered from its values at /opt/ric/config/config-file.json; the example below is only used when nothing is mounted.
+# CFG_FILE (or -f <file>) selects another file. xapp-frame picks the parser from the file
+# extension and reads port numbers as floats: in a .yaml file write them as 8080.0 / 4560.0.
+RUN mkdir -p /opt/ric/config
+COPY  --from=conflictMgrbuild /go/src/conflictmgr/config/config-file.json /opt/ric/config/config-file.json
+ENV CFG_FILE=/opt/ric/config/config-file.json
 WORKDIR "/conflict"
+# CSV result files (controls.results.directory, relative to the working directory):
+# mount a volume here to keep them.
+RUN mkdir /conflict/results
+VOLUME /conflict/results
 ENV PLT_NAMESPACE="ricplt"
 COPY --from=conflictMgrbuild /usr/local/include /usr/local/include
 COPY --from=conflictMgrbuild /usr/local/lib /usr/local/lib
 RUN ldconfig
-ENTRYPOINT ["./conflictmgr","-f","../cfg/config.yaml"]
+ENTRYPOINT ["./conflictmgr"]

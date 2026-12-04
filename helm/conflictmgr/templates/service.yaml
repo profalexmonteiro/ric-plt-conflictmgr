@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: service-{{ include "conflictmgr.ns" . }}-conflictmgr-http
+  namespace: {{ include "conflictmgr.ns" . }}
+  labels:
+{{ include "conflictmgr.labels" . | indent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.conflictmgr.ports.http }}
+      protocol: TCP
+      name: http
+      targetPort: http
+  selector:
+    app: {{ include "conflictmgr.app" . }}
+    release: {{ .Release.Name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: service-{{ include "conflictmgr.ns" . }}-conflictmgr-rmr
+  namespace: {{ include "conflictmgr.ns" . }}
+  labels:
+{{ include "conflictmgr.labels" . | indent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.conflictmgr.ports.rmrData }}
+      protocol: TCP
+      name: rmrdata
+      targetPort: rmrdata
+    - port: {{ .Values.conflictmgr.ports.rmrRoute }}
+      protocol: TCP
+      name: rmrroute
+      targetPort: rmrroute
+  selector:
+    app: {{ include "conflictmgr.app" . }}
+    release: {{ .Release.Name }}
