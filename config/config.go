@@ -1,17 +1,17 @@
+// Copyright (c) 2023 Capgemini.
+
+// Package config lê a configuração do Conflict Manager, que fica na seção
+// "controls" do arquivo de configuração do xapp-frame (ver
+// config/config-file.json e helm/conflictmgr/values.yaml).
+//
+// O parser usa só a biblioteca padrão. O xapp-frame (viper) converte todas as
+// chaves para minúsculas e o encoding/json compara nomes de campo sem
+// diferenciar maiúsculas, por isso o mapa "controls" é convertido via JSON.
+//
+// Campos omitidos no arquivo ficam nil e mantêm os valores padrão de
+// [cmf.DefaultConfig] e [csvresults.DefaultConfig]: a configuração só precisa
+// trazer o que muda.
 package config
-
-/*
-==================================================================================
-  Copyright (c) 2023 Capgemini .
-
-  Configuration of the Conflict Manager, read from the "controls" section of
-  the xapp-frame configuration file (see config/config-file.json).
-
-  The parser only uses the standard library: the xapp-frame (viper) lowercases
-  every key, and encoding/json matches field names case-insensitively, so the
-  "controls" map is converted through JSON.
-==================================================================================
-*/
 
 import (
 	"encoding/json"
@@ -23,22 +23,30 @@ import (
 	"conflict-manager/csvresults"
 )
 
-// Controls is the "controls" section.
+// Backends do banco de dados do CMF.
+const (
+	BackendSDL    = "sdl"    // banco da Near-RT RIC via SDL (produção)
+	BackendMemory = "memory" // memória do processo (testes, sem RIC)
+
+	defaultNamespace = "conflictmgr" // prefixo dos namespaces SDL
+)
+
+// Controls é a seção "controls" do arquivo de configuração.
 type Controls struct {
-	// StateDuration is the control timespan, in ms, of Phase 1 E2 guidance
-	// requests (-1 or 0: constants.STATE_DURATION).
+	// StateDuration é o controlTimespan, em ms, das requisições de E2 guidance
+	// da Fase 1 (-1 ou 0: constants.DefaultStateDurationMs).
 	StateDuration int64    `json:"stateDuration"`
 	DB            DBConfig `json:"db"`
 	CMF           CMF      `json:"cmf"`
 	Results       Results  `json:"results"`
 }
 
-// Results configures the CSV result files (csvresults). Unset fields keep
-// the defaults of csvresults.DefaultConfig(); scenario and tag default to the
-// names of the reference repository for the CR mode ("no_CM"/"MROMLB",
-// "prio_MRO"/"prioMRO", "prio_MLB"/"prioMLB").
+// Results configura os arquivos CSV de resultados (pacote csvresults). Campos
+// omitidos mantêm os padrões de csvresults.DefaultConfig(); o cenário e a tag
+// seguem os nomes do repositório de referência para o modo do CR Agent
+// ("no_CM"/"MROMLB", "prio_MRO"/"prioMRO", "prio_MLB"/"prioMLB").
 type Results struct {
-	// Enabled: write the files (default true).
+	// Enabled: grava os arquivos (padrão true).
 	Enabled          *bool             `json:"enabled"`
 	Directory        *string           `json:"directory"`
 	Scenario         *string           `json:"scenario"`
@@ -52,22 +60,24 @@ type Results struct {
 	Initial          InitialParameters `json:"initial"`
 }
 
-// InitialParameters are the cio [dB], hyst [dB] and ttt [s] before any decision.
+// InitialParameters são o cio [dB], a hyst [dB] e o ttt [s] de cada BS antes
+// de qualquer decisão.
 type InitialParameters struct {
 	CIO  *float64 `json:"cio"`
 	Hyst *float64 `json:"hyst"`
 	TTT  *float64 `json:"ttt"`
 }
 
-// DBConfig selects the Near-RT RIC Database backend.
+// DBConfig escolhe o backend do banco de dados.
 type DBConfig struct {
-	// Backend: "sdl" (default) or "memory".
-	Backend   string `json:"backend"`
+	// Backend: "sdl" (padrão) ou "memory".
+	Backend string `json:"backend"`
+	// Namespace é o prefixo dos namespaces SDL (padrão "conflictmgr").
 	Namespace string `json:"namespace"`
 }
 
-// CMF configures the Conflict Mitigation Framework. Unset fields keep the
-// defaults of cmf.DefaultConfig().
+// CMF configura o Conflict Mitigation Framework. Campos omitidos mantêm os
+// padrões de cmf.DefaultConfig().
 type CMF struct {
 	Mode                     *string              `json:"mode"`
 	Priority                 []string             `json:"priority"`
@@ -80,9 +90,9 @@ type CMF struct {
 	ParameterGroups          []cmf.ParameterGroup `json:"parameterGroups"`
 }
 
-// ImCD configures Implicit Conflict Detection.
+// ImCD configura a detecção de conflitos implícitos.
 type ImCD struct {
-	// Enabled: false turns ImCD off (default true).
+	// Enabled: false desliga o ImCD (padrão true).
 	Enabled             *bool  `json:"enabled"`
 	RetentionMs         *int64 `json:"retentionMs"`
 	OccurrenceWindowMs  *int64 `json:"occurrenceWindowMs"`
@@ -91,7 +101,7 @@ type ImCD struct {
 	NodeScoped          *bool  `json:"nodeScoped"`
 }
 
-// PMon configures Performance Monitoring.
+// PMon configura a monitoração de desempenho.
 type PMon struct {
 	DegradationThreshold *float64            `json:"degradationThreshold"`
 	WarmupSamples        *int                `json:"warmupSamples"`
@@ -99,7 +109,9 @@ type PMon struct {
 	KPIs                 []cmf.KPIDefinition `json:"kpis"`
 }
 
-// Parse decodes the "controls" section (as returned by xapp.Config.Get).
+// Parse decodifica a seção "controls" (como devolvida por
+// xapp.Config.Get("controls")) e aplica os padrões de StateDuration e do
+// banco. Um backend diferente de "sdl" ou "memory" é erro.
 func Parse(raw interface{}) (Controls, error) {
 	var c Controls
 	if raw != nil {
@@ -112,22 +124,23 @@ func Parse(raw interface{}) (Controls, error) {
 		}
 	}
 	if c.StateDuration <= 0 {
-		c.StateDuration = constants.STATE_DURATION
+		c.StateDuration = constants.DefaultStateDurationMs
 	}
 	if c.DB.Backend == "" {
-		c.DB.Backend = "sdl"
+		c.DB.Backend = BackendSDL
 	}
-	if c.DB.Backend != "sdl" && c.DB.Backend != "memory" {
+	if c.DB.Backend != BackendSDL && c.DB.Backend != BackendMemory {
 		return c, fmt.Errorf("controls.db.backend must be sdl or memory, got %q", c.DB.Backend)
 	}
 	if c.DB.Namespace == "" {
-		c.DB.Namespace = "conflictmgr"
+		c.DB.Namespace = defaultNamespace
 	}
 	return c, nil
 }
 
-// normalizeMaps converts map[interface{}]interface{} (YAML) to
-// map[string]interface{} so the value can be JSON encoded.
+// normalizeMaps converte map[interface{}]interface{} (como o YAML produz) em
+// map[string]interface{}, recursivamente, para o valor poder ser codificado
+// em JSON.
 func normalizeMaps(v interface{}) interface{} {
 	switch x := v.(type) {
 	case map[interface{}]interface{}:
@@ -150,107 +163,80 @@ func normalizeMaps(v interface{}) interface{} {
 	return v
 }
 
-func ms(v int64) time.Duration { return time.Duration(v) * time.Millisecond }
+// override copia *src para *dst quando o campo foi informado (src != nil).
+func override[T any](dst *T, src *T) {
+	if src != nil {
+		*dst = *src
+	}
+}
 
-// ResultsConfig builds the csvresults.Config; enabled reports whether the
-// files are written. The scenario names follow the CR mode of fw.
+// overrideMs copia uma duração informada em milissegundos.
+func overrideMs(dst *time.Duration, src *int64) {
+	if src != nil {
+		*dst = time.Duration(*src) * time.Millisecond
+	}
+}
+
+// ResultsConfig monta a configuração de csvresults e informa se os arquivos
+// devem ser gravados. Os nomes do cenário seguem o modo do CR Agent de fw
+// (ver csvresults.ScenarioNames), salvo se scenario/tag forem informados.
 func (c Controls) ResultsConfig(fw cmf.Config) (cfg csvresults.Config, enabled bool) {
 	r := c.Results
 	cfg = csvresults.DefaultConfig()
 	enabled = r.Enabled == nil || *r.Enabled
+
 	xapps := r.XApps
 	if len(xapps) == 0 {
 		xapps = []string{"MRO", "MLB"}
 	}
 	cfg.Scenario, cfg.Tag = csvresults.ScenarioNames(string(fw.CR.Mode), fw.CR.Priority, xapps)
-	if r.Directory != nil {
-		cfg.Directory = *r.Directory
-	}
-	if r.Scenario != nil {
-		cfg.Scenario = *r.Scenario
-	}
-	if r.Tag != nil {
-		cfg.Tag = *r.Tag
-	}
-	if r.UsersPerBS != nil {
-		cfg.UsersPerBS = *r.UsersPerBS
-	}
+	override(&cfg.Scenario, r.Scenario)
+	override(&cfg.Tag, r.Tag)
+	override(&cfg.Directory, r.Directory)
+	override(&cfg.UsersPerBS, r.UsersPerBS)
+	override(&cfg.Sampling, r.Sampling)
+	overrideMs(&cfg.SampleInterval, r.SampleIntervalMs)
+	overrideMs(&cfg.PingPongPeriod, r.PingPongPeriodMs)
+	override(&cfg.InitialCIO, r.Initial.CIO)
+	override(&cfg.InitialHyst, r.Initial.Hyst)
+	override(&cfg.InitialTTT, r.Initial.TTT)
 	if r.Cells != nil {
 		cfg.Cells = make([]string, len(r.Cells))
 		for i, id := range r.Cells {
 			cfg.Cells[i] = string(id)
 		}
 	}
-	if r.Sampling != nil {
-		cfg.Sampling = *r.Sampling
-	}
-	if r.SampleIntervalMs != nil {
-		cfg.SampleInterval = ms(*r.SampleIntervalMs)
-	}
-	if r.PingPongPeriodMs != nil {
-		cfg.PingPongPeriod = ms(*r.PingPongPeriodMs)
-	}
-	if r.Initial.CIO != nil {
-		cfg.InitialCIO = *r.Initial.CIO
-	}
-	if r.Initial.Hyst != nil {
-		cfg.InitialHyst = *r.Initial.Hyst
-	}
-	if r.Initial.TTT != nil {
-		cfg.InitialTTT = *r.Initial.TTT
-	}
 	return cfg, enabled
 }
 
-// FrameworkConfig builds the cmf.Config.
+// FrameworkConfig monta a configuração do CMF a partir de cmf.DefaultConfig().
 func (c Controls) FrameworkConfig() cmf.Config {
 	f := cmf.DefaultConfig()
 	m := c.CMF
+
 	if m.Mode != nil {
 		f.CR.Mode = cmf.CRMode(*m.Mode)
 	}
 	if len(m.Priority) > 0 {
 		f.CR.Priority = m.Priority
 	}
-	if m.ImplicitPenaltyMs != nil {
-		f.CR.ImplicitPenalty = ms(*m.ImplicitPenaltyMs)
-	}
-	if m.DefaultControlTimespanMs != nil {
-		f.DefaultControlTimespan = ms(*m.DefaultControlTimespanMs)
-	}
-	if m.MaxClockSkewMs != nil {
-		f.MaxClockSkew = ms(*m.MaxClockSkewMs)
-	}
-	if m.HistorySize != nil {
-		f.HistorySize = *m.HistorySize
-	}
+	overrideMs(&f.CR.ImplicitPenalty, m.ImplicitPenaltyMs)
+	overrideMs(&f.DefaultControlTimespan, m.DefaultControlTimespanMs)
+	overrideMs(&f.MaxClockSkew, m.MaxClockSkewMs)
+	override(&f.HistorySize, m.HistorySize)
+
 	if m.ImCD.Enabled != nil {
 		f.ImCD.Disabled = !*m.ImCD.Enabled
 	}
-	if m.ImCD.RetentionMs != nil {
-		f.ImCD.Retention = ms(*m.ImCD.RetentionMs)
-	}
-	if m.ImCD.OccurrenceWindowMs != nil {
-		f.ImCD.OccurrenceWindow = ms(*m.ImCD.OccurrenceWindowMs)
-	}
-	if m.ImCD.OccurrenceThreshold != nil {
-		f.ImCD.OccurrenceThreshold = *m.ImCD.OccurrenceThreshold
-	}
-	if m.ImCD.MinDecisions != nil {
-		f.ImCD.MinDecisions = *m.ImCD.MinDecisions
-	}
-	if m.ImCD.NodeScoped != nil {
-		f.ImCD.NodeScoped = *m.ImCD.NodeScoped
-	}
-	if m.PMon.DegradationThreshold != nil {
-		f.PMon.DegradationThreshold = *m.PMon.DegradationThreshold
-	}
-	if m.PMon.WarmupSamples != nil {
-		f.PMon.WarmupSamples = *m.PMon.WarmupSamples
-	}
-	if m.PMon.EWMAAlpha != nil {
-		f.PMon.EWMAAlpha = *m.PMon.EWMAAlpha
-	}
+	overrideMs(&f.ImCD.Retention, m.ImCD.RetentionMs)
+	overrideMs(&f.ImCD.OccurrenceWindow, m.ImCD.OccurrenceWindowMs)
+	override(&f.ImCD.OccurrenceThreshold, m.ImCD.OccurrenceThreshold)
+	override(&f.ImCD.MinDecisions, m.ImCD.MinDecisions)
+	override(&f.ImCD.NodeScoped, m.ImCD.NodeScoped)
+
+	override(&f.PMon.DegradationThreshold, m.PMon.DegradationThreshold)
+	override(&f.PMon.WarmupSamples, m.PMon.WarmupSamples)
+	override(&f.PMon.EWMAAlpha, m.PMon.EWMAAlpha)
 	if len(m.PMon.KPIs) > 0 {
 		f.PMon.KPIs = m.PMon.KPIs
 	}

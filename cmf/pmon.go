@@ -1,22 +1,14 @@
-/*
-==================================================================================
-Conflict Mitigation Framework (CMF) - Performance Monitoring (PMon).
-
-"An additional component within ImCD is required to analyze PM data reported
-by RAN nodes and detect any occurrences of network performance degradation;
-this role is fulfilled by the Performance Monitoring (PMon) component within
-CMF. Detection of network performance anomalies can be achieved with either
-traditional statistical-based solutions or AI/ML-based approaches. The aim of
-the PMon component is to detect any significant RAN Key Performance
-Indicator (KPI) degradation." (Adamczyk & Kliks, 2023)
-
-This PMon is the statistical variant: for every (RAN node, KPI) it keeps an
-exponentially weighted moving average (EWMA) baseline and flags a sample
-whose relative deviation in the "worse" direction exceeds a threshold.
-Degraded samples do not update the baseline, so a persistent degradation
-keeps being reported instead of becoming the new normal.
-==================================================================================
-*/
+// PMon (Performance Monitoring) do CMF.
+//
+// Segundo o artigo, o ImCD precisa de um componente que analise os dados de PM
+// enviados pelos nós da RAN e detecte degradação significativa de KPI; esse
+// papel é do PMon, que pode usar estatística tradicional ou IA/ML.
+//
+// Este PMon é a variante estatística: para cada par (nó da RAN, KPI) ele
+// mantém uma linha de base por média móvel exponencial (EWMA) e marca a
+// amostra cujo desvio relativo, no sentido "pior", passa de um limiar.
+// Amostras degradadas não atualizam a linha de base: assim uma degradação
+// persistente continua sendo informada em vez de virar o novo normal.
 
 package cmf
 
@@ -28,33 +20,33 @@ import (
 	"time"
 )
 
-// KPIDefinition tells PMon how to read one PM attribute.
+// KPIDefinition diz ao PMon como ler um atributo de PM.
 type KPIDefinition struct {
-	// Attribute is the PM attribute name in ImCD1 (e.g. "AverageDLThroughputMbps").
+	// Attribute é o nome do atributo de PM em ImCD1 (ex. "AverageDLThroughputMbps").
 	Attribute string `json:"attribute"`
-	// KPI is the name reported in ImCD6/ImCD9 (e.g. "AverageDLThroughput").
-	// Defaults to Attribute.
+	// KPI é o nome informado em ImCD6/ImCD9 (ex. "AverageDLThroughput"); se
+	// vazio, vale Attribute.
 	KPI string `json:"kpi"`
-	// HigherIsBetter is true for throughput-like KPIs and false for
-	// failure/latency-like KPIs.
+	// HigherIsBetter é true para KPIs do tipo vazão e false para KPIs do tipo
+	// falha ou latência.
 	HigherIsBetter bool `json:"higherIsBetter"`
 }
 
-// PMonConfig tunes the degradation detector.
+// PMonConfig ajusta o detector de degradação.
 type PMonConfig struct {
 	KPIs []KPIDefinition
-	// DegradationThreshold is the relative deviation from the baseline (in
-	// the worse direction) that counts as significant, e.g. 0.1 = 10 %.
+	// DegradationThreshold é o desvio relativo, no sentido pior, considerado
+	// significativo; 0.1 = 10 %.
 	DegradationThreshold float64
-	// WarmupSamples is the number of samples used to build the baseline
-	// before any degradation can be signalled.
+	// WarmupSamples é o número de amostras usadas para formar a linha de base
+	// antes que qualquer degradação possa ser sinalizada.
 	WarmupSamples int
-	// EWMAAlpha is the weight of a new (non-degraded) sample in the baseline.
+	// EWMAAlpha é o peso de uma amostra nova (não degradada) na linha de base.
 	EWMAAlpha float64
 }
 
-// DefaultKPIs are the KPIs of the reference PM template (ImCD1), named as in
-// ImCD6/ImCD9, plus the per-cell UE satisfaction of the NORI CMF scenario.
+// DefaultKPIs são os KPIs do template de PM de referência (ImCD1), com os nomes
+// de ImCD6/ImCD9, mais a satisfação média dos UEs por célula do cenário NORI.
 func DefaultKPIs() []KPIDefinition {
 	return []KPIDefinition{
 		{Attribute: "AverageDLThroughputMbps", KPI: "AverageDLThroughput", HigherIsBetter: true},
@@ -63,21 +55,22 @@ func DefaultKPIs() []KPIDefinition {
 	}
 }
 
+// baseline é a linha de base de um par (nó, atributo).
 type baseline struct {
-	samples int
-	value   float64
+	samples int     // amostras já incorporadas
+	value   float64 // média (durante o aquecimento) ou EWMA
 }
 
-// PMon is the Performance Monitoring component.
+// PMon é o componente de monitoração de desempenho. É seguro para uso concorrente.
 type PMon struct {
 	cfg  PMonConfig
-	kpis map[string]KPIDefinition
+	kpis map[string]KPIDefinition // atributo -> definição
 
 	mu        sync.Mutex
-	baselines map[string]*baseline
+	baselines map[string]*baseline // "<nó>\x00<atributo>" -> linha de base
 }
 
-// NewPMon builds a PMon.
+// NewPMon cria um PMon para os KPIs de cfg.
 func NewPMon(cfg PMonConfig) *PMon {
 	p := &PMon{cfg: cfg, kpis: map[string]KPIDefinition{}, baselines: map[string]*baseline{}}
 	for _, k := range cfg.KPIs {
@@ -89,9 +82,10 @@ func NewPMon(cfg PMonConfig) *PMon {
 	return p
 }
 
-// Analyse processes one PM report (ImCD1) and returns the KPI degradations
-// it contains. Attributes that are not configured KPIs, or whose values are
-// not numeric, are ignored.
+// Analyse processa um relatório de PM (ImCD1) e devolve as degradações de KPI
+// que ele contém. Atributos que não são KPIs configurados, ou cujo valor não é
+// um número finito, são ignorados. O instante de cada degradação é o timestamp
+// do relatório; se ele não puder ser lido, vale now.
 func (p *PMon) Analyse(pm PMData, now time.Time) []Degradation {
 	at := now
 	if t, err := ParseTimestamp(pm.Event.Timestamp); err == nil {
@@ -105,39 +99,60 @@ func (p *PMon) Analyse(pm PMData, now time.Time) []Degradation {
 		if !ok {
 			continue
 		}
-		v, err := strconv.ParseFloat(strings.TrimSpace(attr.Value), 64)
-		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-			continue
-		}
-		key := pm.Source.ID + "\x00" + attr.Name
-		b, ok := p.baselines[key]
+		v, ok := parseFinite(attr.Value)
 		if !ok {
-			b = &baseline{}
-			p.baselines[key] = b
-		}
-		if b.samples < p.cfg.WarmupSamples || b.samples == 0 {
-			// running mean during warm-up
-			b.value = (b.value*float64(b.samples) + v) / float64(b.samples+1)
-			b.samples++
 			continue
 		}
-		if p.degraded(def, v, b.value) {
-			out = append(out, Degradation{
-				SourceID:  pm.Source.ID,
-				Attribute: attr.Name,
-				KPI:       def.KPI,
-				Time:      at,
-				Value:     v,
-				Baseline:  b.value,
-			})
-			continue
+		b := p.baselineOf(pm.Source.ID, attr.Name)
+		if deg, degraded := p.observe(b, def, v); degraded {
+			deg.SourceID, deg.Attribute, deg.Time = pm.Source.ID, attr.Name, at
+			out = append(out, deg)
 		}
-		b.value = p.cfg.EWMAAlpha*v + (1-p.cfg.EWMAAlpha)*b.value
-		b.samples++
 	}
 	return out
 }
 
+// parseFinite converte o texto em número, rejeitando NaN e infinito.
+func parseFinite(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return v, true
+}
+
+// baselineOf devolve (criando se preciso) a linha de base de (nó, atributo);
+// p.mu deve estar travado.
+func (p *PMon) baselineOf(node, attribute string) *baseline {
+	key := node + "\x00" + attribute
+	b, ok := p.baselines[key]
+	if !ok {
+		b = &baseline{}
+		p.baselines[key] = b
+	}
+	return b
+}
+
+// observe incorpora a amostra v à linha de base b. Durante o aquecimento a
+// linha de base é a média simples das amostras; depois, uma amostra degradada
+// é devolvida (sem atualizar a linha de base) e as demais atualizam a EWMA.
+func (p *PMon) observe(b *baseline, def KPIDefinition, v float64) (Degradation, bool) {
+	if b.samples < p.cfg.WarmupSamples || b.samples == 0 {
+		b.value = (b.value*float64(b.samples) + v) / float64(b.samples+1)
+		b.samples++
+		return Degradation{}, false
+	}
+	if p.degraded(def, v, b.value) {
+		return Degradation{KPI: def.KPI, Value: v, Baseline: b.value}, true
+	}
+	b.value = p.cfg.EWMAAlpha*v + (1-p.cfg.EWMAAlpha)*b.value
+	b.samples++
+	return Degradation{}, false
+}
+
+// degraded informa se v se afasta de base, no sentido pior do KPI, mais que o
+// limiar relativo. Uma linha de base zero nunca indica degradação (o desvio
+// relativo não é definido).
 func (p *PMon) degraded(def KPIDefinition, v, base float64) bool {
 	if base == 0 {
 		return false

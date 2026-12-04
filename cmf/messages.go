@@ -1,21 +1,14 @@
-/*
-==================================================================================
-Conflict Mitigation Framework (CMF) - message definitions.
-
-The structures in this file reproduce, field by field, the JSON messages that
-Adamczyk & Kliks publish as the reference message templates of the CMF
-("Conflict Mitigation Framework and Conflict Detection in O-RAN Near-RT RIC",
-IEEE Communications Magazine, Dec. 2023, DOI 10.1109/MCOM.018.2200752,
-supplementary material: https://github.com/czezy/O-RAN_CMF_CM2023,
-directory json_messages/). The label of every message flow step in Figs. 3
-and 4 of the paper (DCD1..DCD5, ICD1..ICD7, ImCD1..ImCD9) is noted next to
-the structure that carries it.
-
-All values the reference templates encode as strings (targetValue,
-controlTimespan, timestamps, PM attribute values) are kept as strings here,
-so the JSON produced by this package is byte-compatible with the templates.
-==================================================================================
-*/
+// Definição das mensagens do CMF.
+//
+// As estruturas deste arquivo reproduzem, campo a campo, as mensagens JSON que
+// Adamczyk & Kliks publicaram como templates de referência do CMF (material
+// suplementar: https://github.com/czezy/O-RAN_CMF_CM2023, diretório
+// json_messages/). Ao lado de cada estrutura está o rótulo do passo das
+// Figs. 3 e 4 do artigo que a transporta (DCD1..DCD5, ICD1..ICD7, ImCD1..ImCD9).
+//
+// Todo valor que os templates codificam como texto (targetValue,
+// controlTimespan, timestamps, valores de atributos de PM) continua como
+// string aqui: assim o JSON gerado por este pacote é idêntico ao dos templates.
 
 package cmf
 
@@ -27,8 +20,8 @@ import (
 	"time"
 )
 
-// Database tables (Fig. 2 of the paper). The names are the literal table names
-// used in the reference templates, including the original spelling of
+// Tabelas do banco de dados (Fig. 2 do artigo). Os nomes são os literais dos
+// templates de referência, inclusive a grafia original de
 // "RANKPIDegradationOccurences".
 const (
 	TableRecentlyChangedParameters      = "RecentlyChangedParameters"      // DCD2..DCD4, ImCD2..ImCD3
@@ -37,7 +30,8 @@ const (
 	TableRANKPIDegradationOccurences    = "RANKPIDegradationOccurences"    // ImCD6..ImCD8
 )
 
-// Database commands used by the CD Agent towards the Near-RT RIC Database (via SDL).
+// Comandos das mensagens: Store e FetchAll são enviados ao banco da Near-RT RIC
+// (via SDL), Notify ao CR Agent e Modify é o comando das mensagens de controle.
 const (
 	CommandStore    = "Store"
 	CommandFetchAll = "FetchAll"
@@ -45,7 +39,7 @@ const (
 	CommandModify   = "Modify"
 )
 
-// Detectors (the "source" of a conflict signal) and conflict types.
+// Detectores (campo "source" de um sinal de conflito) e tipos de conflito.
 const (
 	SourceDCD  = "DCD"
 	SourceICD  = "ICD"
@@ -56,27 +50,27 @@ const (
 	ConflictImplicit = "implicit"
 )
 
-// Control targets. The paper names users, cells and bearers as the control
-// targets of RAN control messages; the reference templates only use the cell
-// ("targetCell"). "changeTarget" in Parameter Group definitions uses these
-// literal values ("Cell" in the templates).
+// Tipos de alvo de controle. O artigo cita usuários, células e bearers; os
+// templates usam só a célula ("targetCell"). O campo "changeTarget" das
+// definições de Parameter Group usa estes mesmos literais ("Cell" nos templates).
 const (
 	TargetCell   = "Cell"
 	TargetUE     = "UE"
 	TargetBearer = "Bearer"
 )
 
-// TimestampLayout is the timestamp format of the reference templates,
-// e.g. "Wed Jan 01 00:00:00.000 2020".
+// TimestampLayout é o formato de data e hora dos templates de referência, por
+// exemplo "Wed Jan 01 00:00:00.000 2020" (sempre em UTC).
 const TimestampLayout = "Mon Jan 02 15:04:05.000 2006"
 
-// FormatTimestamp renders t (in UTC) with TimestampLayout.
+// FormatTimestamp converte t para UTC e o formata com [TimestampLayout].
 func FormatTimestamp(t time.Time) string {
 	return t.UTC().Format(TimestampLayout)
 }
 
-// ParseTimestamp accepts the reference template format and, for
-// interoperability, RFC 3339 (with or without fractional seconds).
+// ParseTimestamp interpreta uma data e hora no formato dos templates e, para
+// interoperar com outros clientes, também em RFC 3339 (com ou sem fração de
+// segundo). O resultado está sempre em UTC.
 func ParseTimestamp(s string) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if t, err := time.ParseInLocation(TimestampLayout, s, time.UTC); err == nil {
@@ -88,19 +82,20 @@ func ParseTimestamp(s string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("unsupported timestamp %q (expected %q or RFC 3339)", s, TimestampLayout)
 }
 
-// ControlMessage is a RAN control message issued by an xApp and redirected to
-// the CM component by the Near-RT RIC Message Infrastructure (DCD1 / ICD1).
+// ControlMessage é a mensagem de controle da RAN emitida por um xApp e
+// redirecionada ao CMF pela infraestrutura de mensagens da Near-RT RIC
+// (passos DCD1 e ICD1).
 //
-// Reference template ("DCD 1 E2 control message.json"):
+// Template de referência ("DCD 1 E2 control message.json"):
 //
 //	{"source": "xApp1", "command": "Modify", "targetParameter": "TxPower",
 //	 "targetValue": "32", "targetCell": "000-000-000-000001",
 //	 "timestamp": "Wed Jan 01 00:00:00.000 2020", "controlTimespan": "500"}
 //
-// controlTimespan is the control duration expected by the xApp, in
-// milliseconds. targetUE / targetBearer extend the template for the two other
-// control target types the paper names (users and bearers); exactly one
-// target must be set.
+// ControlTimespan é a duração, em milissegundos, durante a qual o xApp espera
+// que a decisão fique em vigor. TargetUE e TargetBearer estendem o template
+// para os outros dois tipos de alvo citados no artigo; exatamente um alvo deve
+// estar preenchido.
 type ControlMessage struct {
 	Source          string `json:"source"`
 	Command         string `json:"command"`
@@ -113,7 +108,8 @@ type ControlMessage struct {
 	ControlTimespan string `json:"controlTimespan"`
 }
 
-// Target returns the control target type (Cell/UE/Bearer) and its identifier.
+// Target devolve o tipo do alvo de controle (Cell, UE ou Bearer) e o seu
+// identificador. Devolve duas strings vazias quando nenhum alvo foi informado.
 func (m ControlMessage) Target() (kind, id string) {
 	switch {
 	case m.TargetCell != "":
@@ -126,16 +122,19 @@ func (m ControlMessage) Target() (kind, id string) {
 	return "", ""
 }
 
-// TargetKey identifies the control target uniquely across target types.
+// TargetKey identifica o alvo de forma única entre os tipos de alvo, no
+// formato "<tipo>:<id>" (por exemplo "Cell:7"). Duas decisões só podem
+// conflitar quando têm a mesma TargetKey.
 func (m ControlMessage) TargetKey() string {
 	kind, id := m.Target()
 	return kind + ":" + id
 }
 
-// Time returns the parsed timestamp of the message.
+// Time devolve o instante em que a decisão foi tomada (campo timestamp).
 func (m ControlMessage) Time() (time.Time, error) { return ParseTimestamp(m.Timestamp) }
 
-// Timespan returns the parsed control timespan.
+// Timespan devolve a duração da decisão (campo controlTimespan, em ms).
+// Valores negativos ou não numéricos são erro.
 func (m ControlMessage) Timespan() (time.Duration, error) {
 	ms, err := strconv.ParseInt(strings.TrimSpace(m.ControlTimespan), 10, 64)
 	if err != nil {
@@ -147,22 +146,22 @@ func (m ControlMessage) Timespan() (time.Duration, error) {
 	return time.Duration(ms) * time.Millisecond, nil
 }
 
-// EffectiveAt reports whether the control decision is in effect at instant
-// now, i.e. timestamp <= now <= timestamp + controlTimespan. Messages with an
-// unparseable timestamp or timespan are never considered effective.
+// EffectiveAt informa se a decisão está em vigor no instante now, isto é,
+// timestamp <= now <= timestamp + controlTimespan. Uma mensagem com timestamp
+// ou timespan inválido nunca é considerada em vigor.
 func (m ControlMessage) EffectiveAt(now time.Time) bool {
-	t, err := m.Time()
+	start, err := m.Time()
 	if err != nil {
 		return false
 	}
-	d, err := m.Timespan()
+	span, err := m.Timespan()
 	if err != nil {
 		return false
 	}
-	return !now.Before(t) && !now.After(t.Add(d))
+	return !now.Before(start) && !now.After(start.Add(span))
 }
 
-// StoreRequest is a write into the Near-RT RIC Database (DCD2, ICD4, ImCD6).
+// StoreRequest é uma escrita no banco da Near-RT RIC (DCD2, ICD4, ImCD6).
 //
 //	{"command": "Store", "table": "RecentlyChangedParameters", "recordId": "1", "content": {...}}
 type StoreRequest struct {
@@ -172,7 +171,8 @@ type StoreRequest struct {
 	Content  json.RawMessage `json:"content"`
 }
 
-// FetchAllRequest reads a whole table (DCD3, ICD2, ICD5, ImCD2, ImCD4, ImCD7).
+// FetchAllRequest pede a leitura de uma tabela inteira (DCD3, ICD2, ICD5,
+// ImCD2, ImCD4, ImCD7).
 //
 //	{"command": "FetchAll", "table": "RecentlyChangedParameters"}
 type FetchAllRequest struct {
@@ -180,13 +180,13 @@ type FetchAllRequest struct {
 	Table   string `json:"table"`
 }
 
-// Record is one database entry.
+// Record é um registro de uma tabela: o identificador e o conteúdo JSON.
 type Record struct {
 	RecordID string          `json:"recordId"`
 	Content  json.RawMessage `json:"content"`
 }
 
-// TableData is the answer to a FetchAll (DCD4, ICD3, ICD6, ImCD3, ImCD5, ImCD8).
+// TableData é a resposta a um FetchAll (DCD4, ICD3, ICD6, ImCD3, ImCD5, ImCD8).
 //
 //	{"table": "...", "timestamp": "...", "records": [{"recordId": "0", "content": {...}}]}
 type TableData struct {
@@ -195,14 +195,16 @@ type TableData struct {
 	Records   []Record `json:"records"`
 }
 
-// GroupParameter is one member of a Parameter Group.
+// GroupParameter é um membro de um Parameter Group: o tipo de alvo e o nome
+// do parâmetro.
 type GroupParameter struct {
 	ChangeTarget  string `json:"changeTarget"`
 	ParameterName string `json:"parameterName"`
 }
 
-// ParameterGroup (PG) is a set of parameters that influence the same area of
-// RAN operation (content of a ParameterGroups record, ICD3/ImCD5).
+// ParameterGroup (PG) é um conjunto de parâmetros que influenciam a mesma área
+// de operação da RAN; é o conteúdo de um registro de ParameterGroups (ICD3,
+// ImCD5). Os grupos são configurados pela operadora (MNO).
 //
 //	{"groupName": "CellAffectHandoverBoundary", "parameters": [{"changeTarget": "Cell", "parameterName": "TxPower"}]}
 type ParameterGroup struct {
@@ -210,7 +212,8 @@ type ParameterGroup struct {
 	Parameters []GroupParameter `json:"parameters"`
 }
 
-// Contains reports whether the group includes parameter `name` for target type `kind`.
+// Contains informa se o grupo inclui o parâmetro name para o tipo de alvo
+// kind. A comparação do tipo de alvo ignora maiúsculas e minúsculas.
 func (g ParameterGroup) Contains(kind, name string) bool {
 	for _, p := range g.Parameters {
 		if p.ParameterName == name && strings.EqualFold(p.ChangeTarget, kind) {
@@ -220,20 +223,20 @@ func (g ParameterGroup) Contains(kind, name string) bool {
 	return false
 }
 
-// ChangedParameterGroup notes a control message against one PG (item of ICD4).
+// ChangedParameterGroup associa uma mensagem de controle a um PG (item de ICD4).
 type ChangedParameterGroup struct {
 	GroupName string         `json:"groupName"`
 	Message   ControlMessage `json:"message"`
 }
 
-// ChangedParameterGroups is the content stored by ICD4.
+// ChangedParameterGroups é o conteúdo gravado pelo passo ICD4.
 //
 //	{"changedParameterGroups": [{"groupName": "...", "message": {...}}]}
 type ChangedParameterGroups struct {
 	ChangedParameterGroups []ChangedParameterGroup `json:"changedParameterGroups"`
 }
 
-// ParameterGroupChanges is the per-group view returned by ICD6.
+// ParameterGroupChanges é a visão por grupo devolvida pelo passo ICD6.
 //
 //	{"groupName": "CellAffectHandoverBoundary", "messages": [{...}, {...}]}
 type ParameterGroupChanges struct {
@@ -241,18 +244,20 @@ type ParameterGroupChanges struct {
 	Messages  []ControlMessage `json:"messages"`
 }
 
-// Decision wraps a control message inside a conflict signal (DCD5, ICD7).
+// Decision envolve uma mensagem de controle dentro de um sinal de conflito
+// (DCD5, ICD7).
 type Decision struct {
 	Content ControlMessage `json:"content"`
 }
 
-// ConflictSignal is the notification the CD Agent sends to the CR Agent.
+// ConflictSignal é a notificação que o CD Agent envia ao CR Agent.
 //
 // DCD5: {"source": "DCD", "command": "Notify", "conflictType": "direct", "timestamp": "...", "decisions": [{"content": {...}}]}
-// ICD7: same, plus "groupName", with "source": "ICD" and "conflictType": "indirect".
-// ImCD9: {"source": "ImCD", "command": "Notify", "conflictType": "implicit", "timestamp": "...",
 //
-//	"degradKPI": "AverageDLThroughput", "degradOccurrences": [{"timestamp": "...", "decisions": [{...}]}]}
+// ICD7: igual, com "groupName", "source": "ICD" e "conflictType": "indirect".
+//
+// ImCD9: {"source": "ImCD", "command": "Notify", "conflictType": "implicit", "timestamp": "...",
+// "degradKPI": "AverageDLThroughput", "degradOccurrences": [{"timestamp": "...", "decisions": [{...}]}]}
 type ConflictSignal struct {
 	Source            string                  `json:"source"`
 	Command           string                  `json:"command"`
@@ -264,7 +269,8 @@ type ConflictSignal struct {
 	DegradOccurrences []DegradationOccurrence `json:"degradOccurrences,omitempty"`
 }
 
-// Messages returns every control message referenced by the signal.
+// Messages devolve todas as mensagens de controle citadas pelo sinal, tanto as
+// decisões diretas/indiretas quanto as das ocorrências de degradação.
 func (s ConflictSignal) Messages() []ControlMessage {
 	var out []ControlMessage
 	for _, d := range s.Decisions {
@@ -276,14 +282,14 @@ func (s ConflictSignal) Messages() []ControlMessage {
 	return out
 }
 
-// DegradationOccurrence is one KPI degradation occurrence inside ImCD9.
+// DegradationOccurrence é uma ocorrência de degradação de KPI dentro de ImCD9.
 type DegradationOccurrence struct {
 	Timestamp string           `json:"timestamp"`
 	Decisions []ControlMessage `json:"decisions"`
 }
 
-// PMData is the performance management data reported by a RAN node and
-// consumed by PMon (ImCD1).
+// PMData são os dados de gerência de desempenho (PM) informados por um nó da
+// RAN e consumidos pelo PMon (ImCD1).
 //
 //	{"source": {"name": "CU-UP1", "id": "000-000-000"},
 //	 "event": {"id": "Perf00000001", "timestamp": "...", "type": "perfStream",
@@ -293,13 +299,13 @@ type PMData struct {
 	Event  PMEvent  `json:"event"`
 }
 
-// PMSource identifies the RAN node reporting PM data.
+// PMSource identifica o nó da RAN que enviou os dados de PM.
 type PMSource struct {
 	Name string `json:"name"`
 	ID   string `json:"id"`
 }
 
-// PMEvent is one PM report.
+// PMEvent é um relatório de PM.
 type PMEvent struct {
 	ID        string      `json:"id"`
 	Timestamp string      `json:"timestamp"`
@@ -307,23 +313,23 @@ type PMEvent struct {
 	Data      PMEventData `json:"data"`
 }
 
-// PMEventData holds the reported attributes.
+// PMEventData contém os atributos informados.
 type PMEventData struct {
 	Attributes []PMAttribute `json:"attributes"`
 }
 
-// PMAttribute is one reported counter/KPI value.
+// PMAttribute é o valor de um contador ou KPI (sempre como texto).
 type PMAttribute struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
-// KPIDegradationMessage is the "message" object of ImCD6.
+// KPIDegradationMessage é o objeto "message" de ImCD6.
 type KPIDegradationMessage struct {
 	ConflictingDecisions []ControlMessage `json:"conflictingDecisions"`
 }
 
-// KPIDegradationStored is the content stored by ImCD6.
+// KPIDegradationStored é o conteúdo gravado por ImCD6.
 //
 //	{"KPI": "AverageDLThroughput", "timestamp": "...", "message": {"conflictingDecisions": [...]}}
 type KPIDegradationStored struct {
@@ -332,11 +338,17 @@ type KPIDegradationStored struct {
 	Message   KPIDegradationMessage `json:"message"`
 }
 
-// KPIDegradationRecord is the per-record view returned by ImCD8.
+// KPIDegradationRecord é a visão por registro devolvida por ImCD8 (o mesmo
+// conteúdo de [KPIDegradationStored], com as decisões no primeiro nível).
 //
 //	{"KPI": "AverageDLThroughput", "timestamp": "...", "conflictingDecisions": [...]}
 type KPIDegradationRecord struct {
 	KPI                  string           `json:"KPI"`
 	Timestamp            string           `json:"timestamp"`
 	ConflictingDecisions []ControlMessage `json:"conflictingDecisions"`
+}
+
+// record converte o conteúdo gravado por ImCD6 na visão de ImCD8.
+func (s KPIDegradationStored) record() KPIDegradationRecord {
+	return KPIDegradationRecord{KPI: s.KPI, Timestamp: s.Timestamp, ConflictingDecisions: s.Message.ConflictingDecisions}
 }

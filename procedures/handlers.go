@@ -1,28 +1,5 @@
-/*
-==================================================================================
-REST interface of the Conflict Manager (CM component of the Near-RT RIC).
-
-  POST /ric/v1/cmf/control          RAN control message in the CMF format (DCD1/ICD1)
-  POST /ric/v1/cmf/evaluate         same, also accepting the {source, cellId, parameterId, value}
-                                    request of the NORI xApps (xapp-MRO / xapp-MLB / xapp-CMF)
-  POST /ric/v1/cmf/pmdata           PM data reported by RAN nodes (ImCD1)
-  GET  /ric/v1/cmf/parametergroups  Parameter Group definitions (ICD3 format)
-  PUT  /ric/v1/cmf/parametergroups  replace them (list of groups or ICD3 table)
-  GET  /ric/v1/cmf/conflicts        recent conflict signals (DCD5 / ICD7 / ImCD9)
-  GET  /ric/v1/cmf/tables/<table>   FetchAll view of a CMF table
-  POST /ric/v1/conflictmgr/e2guidance  Phase 1 E2 guidance request (see e2guidance.go)
-
-  CSV result files (results.go), when enabled:
-  GET  /ric/v1/cmf/results          current run: directory, files, rows
-  POST /ric/v1/cmf/results/events   handover / rlf / callBlockade events of the RAN
-  POST /ric/v1/cmf/results/samples  per-BS availability and user satisfaction
-  POST /ric/v1/cmf/results/restart  close the files and start a new run
-
-The paper's control flow is "every RAN control message goes through the CM
-component, which lets it take effect or blocks it": the response to
-/control and /evaluate is the CR Agent's verdict ({"allowed": ...}).
-==================================================================================
-*/
+// Handlers HTTP das rotas do CMF (controle, PM, Parameter Groups, conflitos e
+// tabelas) e funções comuns de codificação de requisições e respostas.
 
 package procedures
 
@@ -40,10 +17,10 @@ import (
 	"conflict-manager/csvresults"
 )
 
-// maxBodyBytes bounds every request body.
+// maxBodyBytes limita o corpo de cada requisição (64 KiB).
 const maxBodyBytes = 64 << 10
 
-// Logger is the subset of the xapp-frame logger used here.
+// Logger é o subconjunto do logger do xapp-frame usado aqui.
 type Logger interface {
 	Info(pattern string, args ...interface{})
 	Debug(pattern string, args ...interface{})
@@ -51,22 +28,24 @@ type Logger interface {
 	Error(pattern string, args ...interface{})
 }
 
-// RouteRegistrar registers an HTTP route (xapp.Resource.InjectRoute).
+// RouteRegistrar registra uma rota HTTP (xapp.Resource.InjectRoute no
+// xapp-frame; um mapa nos testes).
 type RouteRegistrar func(path string, h http.HandlerFunc, method string)
 
-// API serves the REST interface.
+// API atende a interface REST.
 type API struct {
 	FW  *cmf.Framework
 	Log Logger
-	// GuidanceTimespanMs is the control timespan of Phase 1 E2 guidance
-	// requests (controls.stateDuration).
+	// GuidanceTimespanMs é o controlTimespan das requisições de E2 guidance da
+	// Fase 1 (controls.stateDuration).
 	GuidanceTimespanMs int64
-	// Results, when not nil, writes the CSV result files: the decisions
-	// allowed here give the cio / hyst / ttt columns.
+	// Results, quando não é nil, grava os arquivos CSV de resultados: as
+	// decisões permitidas aqui formam as colunas cio / hyst / ttt.
 	Results *csvresults.Recorder
 }
 
-// Register installs all routes.
+// Register instala todas as rotas. As rotas de resultados só existem quando
+// Results não é nil.
 func (a *API) Register(r RouteRegistrar) {
 	r(constants.URLControl, a.handleControl, http.MethodPost)
 	r(constants.URLEvaluate, a.handleControl, http.MethodPost)
@@ -76,7 +55,7 @@ func (a *API) Register(r RouteRegistrar) {
 	r(constants.URLConflicts, a.handleConflicts, http.MethodGet)
 	for _, t := range []string{cmf.TableRecentlyChangedParameters, cmf.TableParameterGroups,
 		cmf.TableRecentlyChangedParameterGroups, cmf.TableRANKPIDegradationOccurences} {
-		table := t
+		table := t // cópia por iteração, capturada pelo closure
 		r(constants.URLTables+table, func(w http.ResponseWriter, req *http.Request) { a.handleTable(w, req, table) }, http.MethodGet)
 	}
 	r(constants.URLE2Guidance, a.handleE2Guidance, http.MethodPost)
@@ -85,17 +64,25 @@ func (a *API) Register(r RouteRegistrar) {
 	}
 }
 
+// writeJSON responde com o código HTTP e v codificado em JSON.
 func writeJSON(w http.ResponseWriter, code int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// errorBody é o corpo das respostas de erro. Allowed é sempre false, para um
+// xApp que só lê "allowed" nunca tomar um erro como permissão.
 type errorBody struct {
 	Allowed bool   `json:"allowed"`
 	Error   string `json:"error"`
 }
 
+// errBadRequest marca erros de decodificação da requisição (HTTP 400).
+var errBadRequest = errors.New("bad request")
+
+// fail responde a um erro: 400 com a mensagem para entrada inválida, 500 com
+// "internal error" (e o detalhe no log) para os demais.
 func (a *API) fail(w http.ResponseWriter, err error) {
 	code := http.StatusInternalServerError
 	if errors.Is(err, cmf.ErrInvalidMessage) || errors.Is(err, errBadRequest) || errors.Is(err, csvresults.ErrInvalid) {
@@ -107,12 +94,13 @@ func (a *API) fail(w http.ResponseWriter, err error) {
 	writeJSON(w, code, errorBody{Allowed: false, Error: err.Error()})
 }
 
-var errBadRequest = errors.New("bad request")
-
+// decode lê um único valor JSON do corpo, limitado a maxBodyBytes.
 func decode(w http.ResponseWriter, r *http.Request, v interface{}) error {
 	return decodeLimit(w, r, v, maxBodyBytes)
 }
 
+// decodeLimit lê um único valor JSON do corpo, limitado a limit bytes; dados
+// depois do valor são erro.
 func decodeLimit(w http.ResponseWriter, r *http.Request, v interface{}, limit int64) error {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
@@ -125,16 +113,25 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v interface{}, limit in
 	return nil
 }
 
-// legacyParameterNames maps the RAN parameter ids of the NORI xApps
-// (RicControlCallback() convention of nori-cmf.cc) to CMF parameter names.
+// badRequest embrulha um erro de decodificação como errBadRequest.
+func badRequest(err error) error { return fmt.Errorf("%w: %v", errBadRequest, err) }
+
+// isJSONArray informa se o JSON bruto começa com "[".
+func isJSONArray(raw json.RawMessage) bool {
+	return strings.HasPrefix(strings.TrimSpace(string(raw)), "[")
+}
+
+// legacyParameterNames converte os ids de parâmetro da RAN usados pelos xApps
+// NORI (convenção de RicControlCallback() em nori-cmf.cc) em nomes do CMF.
 var legacyParameterNames = map[int64]string{
 	1: "HOMeasurementOffset",
 	2: "HOHysteresis",
 	3: "HOTimeToTrigger",
 }
 
-// evaluateRequest accepts both the CMF control message and the legacy
-// {source, cellId, parameterId, value} request.
+// evaluateRequest aceita tanto a mensagem de controle do CMF quanto o pedido
+// legado {source, cellId, parameterId, value}; os campos do CMF, quando
+// presentes, têm precedência.
 type evaluateRequest struct {
 	cmf.ControlMessage
 	CellID      *json.Number `json:"cellId,omitempty"`
@@ -142,6 +139,8 @@ type evaluateRequest struct {
 	Value       *json.Number `json:"value,omitempty"`
 }
 
+// toControlMessage completa a mensagem do CMF com os campos legados. Um
+// parameterId sem nome conhecido vira "RANParameter-<id>".
 func (e evaluateRequest) toControlMessage() (cmf.ControlMessage, error) {
 	m := e.ControlMessage
 	if m.TargetParameter == "" && e.ParameterID != nil {
@@ -164,6 +163,9 @@ func (e evaluateRequest) toControlMessage() (cmf.ControlMessage, error) {
 	return m, nil
 }
 
+// handleControl atende /control e /evaluate: avalia a decisão no CMF e
+// responde com o veredito. Uma decisão permitida sobre uma célula atualiza os
+// parâmetros em vigor dos CSVs de resultados.
 func (a *API) handleControl(w http.ResponseWriter, r *http.Request) {
 	var req evaluateRequest
 	if err := decode(w, r, &req); err != nil {
@@ -183,17 +185,24 @@ func (a *API) handleControl(w http.ResponseWriter, r *http.Request) {
 	if v.Allowed && a.Results != nil && msg.TargetCell != "" {
 		a.Results.ObserveDecision(msg.TargetCell, msg.TargetParameter, msg.TargetValue)
 	}
-	if len(v.Conflicts) > 0 {
-		state := "ALLOWED"
-		if !v.Allowed {
-			state = "BLOCKED"
-		}
-		a.Log.Info("CMF: %s %s=%s on %s -> %s, %d conflict(s) %s", msg.Source, msg.TargetParameter,
-			msg.TargetValue, msg.TargetKey(), state, len(v.Conflicts), v.Reason)
-	}
+	a.logVerdict(msg, v)
 	writeJSON(w, http.StatusOK, v)
 }
 
+// logVerdict registra em log as decisões que tiveram conflito.
+func (a *API) logVerdict(msg cmf.ControlMessage, v cmf.Verdict) {
+	if len(v.Conflicts) == 0 {
+		return
+	}
+	state := "ALLOWED"
+	if !v.Allowed {
+		state = "BLOCKED"
+	}
+	a.Log.Info("CMF: %s %s=%s on %s -> %s, %d conflict(s) %s", msg.Source, msg.TargetParameter,
+		msg.TargetValue, msg.TargetKey(), state, len(v.Conflicts), v.Reason)
+}
+
+// handlePMData atende /pmdata e responde {"conflicts": [ImCD9...]}.
 func (a *API) handlePMData(w http.ResponseWriter, r *http.Request) {
 	var pm cmf.PMData
 	if err := decode(w, r, &pm); err != nil {
@@ -214,36 +223,22 @@ func (a *API) handlePMData(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]interface{}{"conflicts": sigs})
 }
 
+// handleGetGroups devolve a tabela ParameterGroups.
 func (a *API) handleGetGroups(w http.ResponseWriter, r *http.Request) {
 	a.handleTable(w, r, cmf.TableParameterGroups)
 }
 
+// handlePutGroups substitui as definições de PG e devolve a tabela nova.
 func (a *API) handlePutGroups(w http.ResponseWriter, r *http.Request) {
 	var raw json.RawMessage
 	if err := decode(w, r, &raw); err != nil {
 		a.fail(w, err)
 		return
 	}
-	var groups []cmf.ParameterGroup
-	if strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
-		if err := json.Unmarshal(raw, &groups); err != nil {
-			a.fail(w, fmt.Errorf("%w: %v", errBadRequest, err))
-			return
-		}
-	} else {
-		var td cmf.TableData
-		if err := json.Unmarshal(raw, &td); err != nil {
-			a.fail(w, fmt.Errorf("%w: %v", errBadRequest, err))
-			return
-		}
-		for _, rec := range td.Records {
-			var g cmf.ParameterGroup
-			if err := json.Unmarshal(rec.Content, &g); err != nil {
-				a.fail(w, fmt.Errorf("%w: %v", errBadRequest, err))
-				return
-			}
-			groups = append(groups, g)
-		}
+	groups, err := parseParameterGroups(raw)
+	if err != nil {
+		a.fail(w, err)
+		return
 	}
 	if err := a.FW.SetParameterGroups(groups); err != nil {
 		a.fail(w, err)
@@ -253,6 +248,31 @@ func (a *API) handlePutGroups(w http.ResponseWriter, r *http.Request) {
 	a.handleTable(w, r, cmf.TableParameterGroups)
 }
 
+// parseParameterGroups aceita uma lista de grupos ([{"groupName": ...}]) ou a
+// tabela no formato de ICD3 ({"records": [{"content": {...}}]}).
+func parseParameterGroups(raw json.RawMessage) ([]cmf.ParameterGroup, error) {
+	var groups []cmf.ParameterGroup
+	if isJSONArray(raw) {
+		if err := json.Unmarshal(raw, &groups); err != nil {
+			return nil, badRequest(err)
+		}
+		return groups, nil
+	}
+	var td cmf.TableData
+	if err := json.Unmarshal(raw, &td); err != nil {
+		return nil, badRequest(err)
+	}
+	for _, rec := range td.Records {
+		var g cmf.ParameterGroup
+		if err := json.Unmarshal(rec.Content, &g); err != nil {
+			return nil, badRequest(err)
+		}
+		groups = append(groups, g)
+	}
+	return groups, nil
+}
+
+// handleConflicts devolve os sinais de conflito recentes ([] se não houver).
 func (a *API) handleConflicts(w http.ResponseWriter, r *http.Request) {
 	sigs := a.FW.RecentSignals()
 	if sigs == nil {
@@ -261,6 +281,7 @@ func (a *API) handleConflicts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sigs)
 }
 
+// handleTable devolve a visão FetchAll de uma tabela.
 func (a *API) handleTable(w http.ResponseWriter, r *http.Request, table string) {
 	td, err := a.FW.Table(table)
 	if err != nil {

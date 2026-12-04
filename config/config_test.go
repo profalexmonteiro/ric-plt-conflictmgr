@@ -13,7 +13,7 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.StateDuration != constants.STATE_DURATION || c.DB.Backend != "sdl" || c.DB.Namespace != "conflictmgr" {
+	if c.StateDuration != constants.DefaultStateDurationMs || c.DB.Backend != "sdl" || c.DB.Namespace != "conflictmgr" {
 		t.Fatalf("%+v", c)
 	}
 	f := c.FrameworkConfig()
@@ -22,7 +22,7 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
-// viper hands over lowercased keys, possibly as map[interface{}]interface{}.
+// O viper entrega as chaves em minúsculas, possivelmente como map[interface{}]interface{}.
 func TestLowercasedKeys(t *testing.T) {
 	raw := map[string]interface{}{
 		"stateduration": -1,
@@ -43,7 +43,7 @@ func TestLowercasedKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := c.FrameworkConfig()
-	if c.StateDuration != constants.STATE_DURATION || c.DB.Backend != "memory" {
+	if c.StateDuration != constants.DefaultStateDurationMs || c.DB.Backend != "memory" {
 		t.Fatalf("%+v", c)
 	}
 	if f.CR.Mode != cmf.ModePriority || f.CR.Priority[0] != "MRO" || f.CR.ImplicitPenalty != 3*time.Second ||

@@ -7,7 +7,7 @@ import (
 	"conflict-manager/cmf"
 )
 
-// fakeKV mimics SDL: values come back as strings.
+// fakeKV imita o SDL: os valores voltam como strings.
 type fakeKV map[string]map[string]interface{}
 
 func (f fakeKV) Store(ns, key string, v interface{}) error {
@@ -74,7 +74,7 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// The whole framework runs unchanged on the SDL adapter.
+// O framework inteiro roda sem mudanças sobre o adaptador SDL.
 func TestFrameworkOnSDL(t *testing.T) {
 	fw, err := cmf.New(New(fakeKV{}, "cm"), cmf.DefaultConfig())
 	if err != nil {

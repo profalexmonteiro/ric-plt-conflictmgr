@@ -56,7 +56,7 @@ func call(t *testing.T, routes map[string]route, method, path, body string) (int
 	return rec.Code, out
 }
 
-// The legacy request of the NORI xApps keeps working (README of O-RAN_CMF_NORI).
+// A requisição legada dos xApps NORI continua funcionando (README do O-RAN_CMF_NORI).
 func TestLegacyEvaluate(t *testing.T) {
 	_, routes := newServer(t, cmf.CRConfig{Mode: cmf.ModePriority, Priority: []string{"MRO"}})
 	code, out := call(t, routes, "POST", constants.URLEvaluate, `{"source":"MRO","cellId":20,"parameterId":2,"value":1.5}`)
@@ -75,7 +75,7 @@ func TestControlMessageFormat(t *testing.T) {
 	if code, out := call(t, routes, "POST", constants.URLControl, body); code != 200 || out["allowed"] != true || out["recordId"] == nil {
 		t.Fatalf("%d %v", code, out)
 	}
-	// Mixed body as sent by the NORI xApps: CMF fields win, legacy ones are ignored.
+	// Corpo misto, como o enviado pelos xApps NORI: os campos do CMF prevalecem e os legados são ignorados.
 	body = `{"source":"MLB","command":"Modify","targetParameter":"HOMeasurementOffset","targetValue":"1","targetCell":"7","controlTimespan":"500","cellId":7,"parameterId":1,"value":1}`
 	code, out := call(t, routes, "POST", constants.URLEvaluate, body)
 	if code != 200 || len(out["conflicts"].([]interface{})) != 1 {
@@ -122,7 +122,7 @@ func TestParameterGroupsEndpoint(t *testing.T) {
 	if code != 200 || len(out["records"].([]interface{})) != 1 {
 		t.Fatalf("%d %v", code, out)
 	}
-	// ICD3 table format is accepted too.
+	// O formato de tabela do ICD3 também é aceito.
 	code, out = call(t, routes, "PUT", constants.URLParameterGroups,
 		`{"table":"ParameterGroups","records":[{"recordId":"0","content":{"groupName":"X","parameters":[]}},{"recordId":"1","content":{"groupName":"Y","parameters":[]}}]}`)
 	if code != 200 || len(out["records"].([]interface{})) != 2 {
@@ -138,17 +138,17 @@ func TestParameterGroupsEndpoint(t *testing.T) {
 
 func TestE2GuidancePhase1Semantics(t *testing.T) {
 	api, routes := newServer(t, cmf.CRConfig{Mode: cmf.ModeNone})
-	r, err := api.E2Guidance(E2GuidanceRequest{TransactionID: 1, ResourceType: constants.CELL, ResourceID: 9, ParamList: []uint64{2, 3}})
+	r, err := api.E2Guidance(E2GuidanceRequest{TransactionID: 1, ResourceType: constants.ResourceCell, ResourceID: 9, ParamList: []uint64{2, 3}})
 	if err != nil || r.IsRequestConflicting {
 		t.Fatal(r, err)
 	}
-	r, err = api.E2Guidance(E2GuidanceRequest{TransactionID: 2, ResourceType: constants.CELL, ResourceID: 9, ParamList: []uint64{3, 4}})
+	r, err = api.E2Guidance(E2GuidanceRequest{TransactionID: 2, ResourceType: constants.ResourceCell, ResourceID: 9, ParamList: []uint64{3, 4}})
 	if err != nil || !r.IsRequestConflicting || len(r.ConflictingRanParamList) != 1 || r.ConflictingRanParamList[0] != 3 {
 		t.Fatal(r, err)
 	}
-	// Same requester re-reserving its own parameter is not a conflict.
-	api.E2Guidance(E2GuidanceRequest{TransactionID: 3, ResourceType: constants.UE, ResourceID: 1, ParamList: []uint64{5}, Source: "xA"})
-	r, _ = api.E2Guidance(E2GuidanceRequest{TransactionID: 4, ResourceType: constants.UE, ResourceID: 1, ParamList: []uint64{5}, Source: "xA"})
+	// O mesmo solicitante reservando de novo o próprio parâmetro não é conflito.
+	api.E2Guidance(E2GuidanceRequest{TransactionID: 3, ResourceType: constants.ResourceUE, ResourceID: 1, ParamList: []uint64{5}, Source: "xA"})
+	r, _ = api.E2Guidance(E2GuidanceRequest{TransactionID: 4, ResourceType: constants.ResourceUE, ResourceID: 1, ParamList: []uint64{5}, Source: "xA"})
 	if r.IsRequestConflicting {
 		t.Fatal(r)
 	}

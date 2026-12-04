@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// ---------------------------------------------------------------- helpers
+// ---------------------------------------------------------------- auxiliares
 
 type step struct {
 	label string
@@ -143,8 +143,8 @@ func normalise(t *testing.T, b []byte, opts cmpOpt) interface{} {
 	return m
 }
 
-// assertSame compares one emitted message flow step with the reference
-// template of Adamczyk & Kliks (testdata/json_messages).
+// assertSame compara um passo emitido do fluxo de mensagens com o template de
+// referência de Adamczyk & Kliks (testdata/json_messages).
 func assertSame(t *testing.T, label string, got, want []byte, opts cmpOpt) {
 	t.Helper()
 	g, w := normalise(t, got, opts), normalise(t, want, opts)
@@ -153,7 +153,7 @@ func assertSame(t *testing.T, label string, got, want []byte, opts cmpOpt) {
 	}
 }
 
-// referenceGroups loads the Parameter Groups of "ICD 3 parameter groups.json".
+// referenceGroups carrega os Parameter Groups de "ICD 3 parameter groups.json".
 func referenceGroups(t *testing.T) []ParameterGroup {
 	t.Helper()
 	var td TableData
@@ -186,19 +186,19 @@ func referenceConfig(t *testing.T) Config {
 	return cfg
 }
 
-// ------------------------------------------- reference message flows (Fig. 3, 4)
+// ------------------------------------------- fluxos de mensagens de referência (Fig. 3, 4)
 
-// TestDirectConflictDetectionFlow replays the DCD flow of Fig. 3 with the
-// decisions of the reference templates and checks every message.
+// TestDirectConflictDetectionFlow reproduz o fluxo DCD da Fig. 3 com as
+// decisões dos templates de referência e confere cada mensagem.
 func TestDirectConflictDetectionFlow(t *testing.T) {
 	h := newHarness(t, referenceConfig(t))
 
-	// The already effective decision of xApp2 (record "0" of DCD4).
+	// A decisão já em vigor do xApp2 (registro "0" de DCD4).
 	h.at("Tue Dec 31 23:59:59.900 2019")
 	h.control(ControlMessage{Source: "xApp2", Command: "Modify", TargetParameter: "TxPower", TargetValue: "34",
 		TargetCell: "000-000-000-000001", Timestamp: "Tue Dec 31 23:59:59.900 2019", ControlTimespan: "500"})
 
-	// DCD1: the new control message of xApp1.
+	// DCD1: a nova mensagem de controle do xApp1.
 	h.at("Wed Jan 01 00:00:00.060 2020")
 	dcd1 := referenceMessage(t, "DCD", "DCD 1 E2 control message.json")
 	v := h.control(dcd1)
@@ -216,7 +216,7 @@ func TestDirectConflictDetectionFlow(t *testing.T) {
 	}
 }
 
-// TestIndirectConflictDetectionFlow replays the ICD flow of Fig. 3.
+// TestIndirectConflictDetectionFlow reproduz o fluxo ICD da Fig. 3.
 func TestIndirectConflictDetectionFlow(t *testing.T) {
 	h := newHarness(t, referenceConfig(t))
 
@@ -243,10 +243,10 @@ func TestIndirectConflictDetectionFlow(t *testing.T) {
 	}
 }
 
-// TestImplicitConflictDetectionFlow replays the ImCD flow of Fig. 4: two
-// DL throughput degradations, each correlated with effective decisions of
-// xApp1 (TxPower) and xApp2 (HOMeasurementOffset) on cells of the node that
-// reports the PM data; the second one breaches the counter threshold.
+// TestImplicitConflictDetectionFlow reproduz o fluxo ImCD da Fig. 4: duas
+// degradações de vazão DL, cada uma correlacionada com decisões em vigor do
+// xApp1 (TxPower) e do xApp2 (HOMeasurementOffset) em células do nó que
+// informa os dados de PM; a segunda ultrapassa o limiar do contador.
 func TestImplicitConflictDetectionFlow(t *testing.T) {
 	cfg := referenceConfig(t)
 	cfg.ImCD.OccurrenceThreshold = 2
@@ -256,7 +256,7 @@ func TestImplicitConflictDetectionFlow(t *testing.T) {
 		return PMData{Source: PMSource{Name: "CU-UP1", ID: "000-000-000"}, Event: PMEvent{ID: "Perf", Timestamp: at,
 			Type: "perfStream", Data: PMEventData{Attributes: []PMAttribute{{Name: "AverageDLThroughputMbps", Value: dl}}}}}
 	}
-	// PMon baseline: DL throughput around 20 Mbps.
+	// Linha de base do PMon: vazão DL em torno de 20 Mbps.
 	for i := 0; i < 5; i++ {
 		at := FormatTimestamp(ts(t, "Tue Dec 31 23:59:50.000 2019").Add(time.Duration(i) * time.Second))
 		h.at(at)
@@ -265,7 +265,7 @@ func TestImplicitConflictDetectionFlow(t *testing.T) {
 		}
 	}
 
-	// First occurrence (record "1" of ImCD8).
+	// Primeira ocorrência (registro "1" de ImCD8).
 	h.at("Tue Dec 31 23:59:57.020 2019")
 	h.control(ControlMessage{Source: "xApp2", Command: "Modify", TargetParameter: "HOMeasurementOffset", TargetValue: "3",
 		TargetCell: "000-000-000-000022", Timestamp: "Tue Dec 31 23:59:57.020 2019", ControlTimespan: "800"})
@@ -280,7 +280,7 @@ func TestImplicitConflictDetectionFlow(t *testing.T) {
 	}
 	h.mustFind("ImCD6")
 
-	// Second occurrence (ImCD1..ImCD9 of the reference templates).
+	// Segunda ocorrência (ImCD1..ImCD9 dos templates de referência).
 	h.at("Tue Dec 31 23:59:59.670 2019")
 	h.control(ControlMessage{Source: "xApp2", Command: "Modify", TargetParameter: "HOMeasurementOffset", TargetValue: "2",
 		TargetCell: "000-000-000-000022", Timestamp: "Tue Dec 31 23:59:59.670 2019", ControlTimespan: "650"})
@@ -312,14 +312,14 @@ func TestImplicitConflictDetectionFlow(t *testing.T) {
 		t.Fatalf("expected one implicit conflict, got %d", len(sigs))
 	}
 
-	// The occurrences related to the reported conflict are removed.
+	// As ocorrências ligadas ao conflito informado são removidas.
 	td, err := h.fw.Table(TableRANKPIDegradationOccurences)
 	if err != nil || len(td.Records) != 0 {
 		t.Errorf("occurrences not cleared: %+v %v", td, err)
 	}
 }
 
-// ------------------------------------------- CR Agent: the paper's evaluation modes
+// ------------------------------------------- CR Agent: os modos de avaliação do artigo
 
 func noriMsg(src, param, value string, cell int, at time.Time) ControlMessage {
 	return ControlMessage{Source: src, Command: CommandModify, TargetParameter: param, TargetValue: value,
@@ -373,11 +373,11 @@ func TestPrioritizedXAppWinsBothWays(t *testing.T) {
 	if v.Allowed {
 		t.Fatalf("MRO must be blocked while MLB's CIO is in effect: %+v", v)
 	}
-	// Another cell is not affected.
+	// Outra célula não é afetada.
 	if v := h.control(noriMsg("MRO", "HOTimeToTrigger", "0.256", 5, h.clock)); !v.Allowed || len(v.Conflicts) != 0 {
 		t.Fatalf("other cell: %+v", v)
 	}
-	// After MLB's control timespan, MRO takes effect.
+	// Depois do timespan de controle do MLB, o MRO entra em vigor.
 	h.clock = t0.Add(600 * time.Millisecond)
 	if v := h.control(noriMsg("MRO", "HOTimeToTrigger", "0.256", 4, h.clock)); !v.Allowed || len(v.Conflicts) != 0 {
 		t.Fatalf("after timespan: %+v", v)
@@ -395,7 +395,7 @@ func TestBlockedDecisionIsNotEffective(t *testing.T) {
 	if v := h.control(noriMsg("MLB", "HOMeasurementOffset", "1", 1, h.clock)); v.Allowed {
 		t.Fatal("MLB should be blocked")
 	}
-	// A third xApp touching the CIO must not conflict with the blocked MLB decision.
+	// Um terceiro xApp que altera o CIO não pode conflitar com a decisão bloqueada do MLB.
 	h.clock = t0.Add(20 * time.Millisecond)
 	v := h.control(noriMsg("xApp3", "HOMeasurementOffset", "2", 1, h.clock))
 	for _, s := range v.Conflicts {
@@ -521,7 +521,7 @@ func TestPMon(t *testing.T) {
 	}
 }
 
-// ------------------------------------------- validation
+// ------------------------------------------- validação
 
 func TestValidation(t *testing.T) {
 	h := newHarness(t, DefaultConfig())
@@ -645,8 +645,8 @@ func TestBelongsToNode(t *testing.T) {
 	}
 }
 
-// With ImCD disabled (evaluation of the paper: DCD and ICD only) the same
-// sequence that triggers ImCD9 in TestImplicitPenalty yields no signal.
+// Com o ImCD desabilitado (avaliação do artigo: só DCD e ICD) a mesma
+// sequência que dispara ImCD9 em TestImplicitPenalty não gera sinal.
 func TestImCDDisabled(t *testing.T) {
 	cfg := referenceConfig(t)
 	cfg.ImCD.OccurrenceThreshold = 1

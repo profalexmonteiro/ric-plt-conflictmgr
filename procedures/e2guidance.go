@@ -1,23 +1,19 @@
-/*
-==================================================================================
-Phase 1 E2 guidance request, served by the CMF.
-
-The Phase 1 Conflict Manager answered E2GuidanceReq{TransactionID,
-Resourcetype, ResourceID, ParamList} over a gRPC service declared in a
-pkg/grpc package of the xapp-frame that was never released (no tag of
-ric-plt/xapp-frame contains it), so it could not be built. The same request
-is accepted here as JSON and answered by the CMF: each RAN parameter becomes
-one CMF control message on the resource (UE or cell), with the configured
-stateDuration as control timespan.
-
-Request:  {"transactionID": 7, "resourceType": 1, "resourceID": 12, "paramList": [2, 3], "source": "MRO"}
-Response: {"transactionID": 7, "isRequestConflicting": true, "conflictingRanParamList": [3], "cause": "..."}
-
-"source" is optional: without it every request is treated as coming from a
-different requester, which is the Phase 1 behaviour (any recent change of
-the same parameter conflicts).
-==================================================================================
-*/
+// Requisição de E2 guidance da Fase 1, atendida pelo CMF.
+//
+// O Conflict Manager da Fase 1 respondia E2GuidanceReq{TransactionID,
+// Resourcetype, ResourceID, ParamList} por um serviço gRPC declarado num pacote
+// pkg/grpc do xapp-frame que nunca foi publicado (nenhuma tag de
+// ric-plt/xapp-frame o contém), então ele não compilava. A mesma requisição é
+// aceita aqui em JSON e respondida pelo CMF: cada parâmetro da RAN vira uma
+// mensagem de controle do CMF sobre o recurso (UE ou célula), com o
+// stateDuration configurado como controlTimespan.
+//
+//	Requisição: {"transactionID": 7, "resourceType": 1, "resourceID": 12, "paramList": [2, 3], "source": "MRO"}
+//	Resposta:   {"transactionID": 7, "isRequestConflicting": true, "conflictingRanParamList": [3], "cause": "..."}
+//
+// "source" é opcional: sem ele cada requisição é tratada como vinda de um
+// solicitante diferente, que é o comportamento da Fase 1 (qualquer alteração
+// recente do mesmo parâmetro conflita).
 
 package procedures
 
@@ -31,16 +27,16 @@ import (
 	"conflict-manager/constants"
 )
 
-// E2GuidanceRequest mirrors the Phase 1 E2GuidanceReq.
+// E2GuidanceRequest reproduz o E2GuidanceReq da Fase 1.
 type E2GuidanceRequest struct {
 	TransactionID uint64   `json:"transactionID"`
-	ResourceType  uint64   `json:"resourceType"`
+	ResourceType  uint64   `json:"resourceType"` // constants.ResourceUE ou constants.ResourceCell
 	ResourceID    uint64   `json:"resourceID"`
-	ParamList     []uint64 `json:"paramList"`
+	ParamList     []uint64 `json:"paramList"` // ids dos parâmetros da RAN
 	Source        string   `json:"source,omitempty"`
 }
 
-// E2GuidanceResponse mirrors the Phase 1 E2GuidanceResp.
+// E2GuidanceResponse reproduz o E2GuidanceResp da Fase 1.
 type E2GuidanceResponse struct {
 	TransactionID           uint64   `json:"transactionID"`
 	IsRequestConflicting    bool     `json:"isRequestConflicting"`
@@ -48,8 +44,10 @@ type E2GuidanceResponse struct {
 	Cause                   string   `json:"cause"`
 }
 
+// maxGuidanceParams limita os parâmetros de uma requisição.
 const maxGuidanceParams = 64
 
+// handleE2Guidance decodifica a requisição e responde com a avaliação.
 func (a *API) handleE2Guidance(w http.ResponseWriter, r *http.Request) {
 	var req E2GuidanceRequest
 	if err := decode(w, r, &req); err != nil {
@@ -64,29 +62,17 @@ func (a *API) handleE2Guidance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// E2Guidance evaluates a Phase 1 guidance request.
+// E2Guidance avalia uma requisição da Fase 1: cada parâmetro de ParamList é
+// submetido ao CMF como uma mensagem de controle, e os que forem bloqueados ou
+// tiverem conflito entram em ConflictingRanParamList.
 func (a *API) E2Guidance(req E2GuidanceRequest) (E2GuidanceResponse, error) {
 	resp := E2GuidanceResponse{TransactionID: req.TransactionID, ConflictingRanParamList: []uint64{}}
 	if len(req.ParamList) == 0 || len(req.ParamList) > maxGuidanceParams {
 		return resp, fmt.Errorf("%w: paramList must hold 1..%d parameters", errBadRequest, maxGuidanceParams)
 	}
-	base := cmf.ControlMessage{
-		Source:          req.Source,
-		Command:         cmf.CommandModify,
-		ControlTimespan: strconv.FormatInt(a.GuidanceTimespanMs, 10),
-	}
-	if base.Source == "" {
-		base.Source = "e2guidance-" + strconv.FormatUint(req.TransactionID, 10)
-	}
-	id := strconv.FormatUint(req.ResourceID, 10)
-	switch req.ResourceType {
-	case constants.UE:
-		base.TargetUE = id
-	case constants.CELL:
-		base.TargetCell = id
-	default:
-		return resp, fmt.Errorf("%w: resource type %d is not a CMF control target (UE=%d, CELL=%d)",
-			errBadRequest, req.ResourceType, constants.UE, constants.CELL)
+	base, err := a.guidanceMessage(req)
+	if err != nil {
+		return resp, err
 	}
 
 	var causes []string
@@ -112,4 +98,28 @@ func (a *API) E2Guidance(req E2GuidanceRequest) (E2GuidanceResponse, error) {
 		}
 	}
 	return resp, nil
+}
+
+// guidanceMessage monta a mensagem de controle comum a todos os parâmetros da
+// requisição: origem, comando, timespan e alvo (UE ou célula).
+func (a *API) guidanceMessage(req E2GuidanceRequest) (cmf.ControlMessage, error) {
+	m := cmf.ControlMessage{
+		Source:          req.Source,
+		Command:         cmf.CommandModify,
+		ControlTimespan: strconv.FormatInt(a.GuidanceTimespanMs, 10),
+	}
+	if m.Source == "" {
+		m.Source = "e2guidance-" + strconv.FormatUint(req.TransactionID, 10)
+	}
+	id := strconv.FormatUint(req.ResourceID, 10)
+	switch req.ResourceType {
+	case constants.ResourceUE:
+		m.TargetUE = id
+	case constants.ResourceCell:
+		m.TargetCell = id
+	default:
+		return m, fmt.Errorf("%w: resource type %d is not a CMF control target (UE=%d, CELL=%d)",
+			errBadRequest, req.ResourceType, constants.ResourceUE, constants.ResourceCell)
+	}
+	return m, nil
 }

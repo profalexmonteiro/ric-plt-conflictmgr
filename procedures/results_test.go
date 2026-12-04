@@ -53,7 +53,7 @@ func readResult(t *testing.T, api *API, prefix string) string {
 	return ""
 }
 
-// The bs files carry the decisions the CR Agent let through, not the blocked ones.
+// Os arquivos bs trazem as decisões que o CR Agent deixou passar, não as bloqueadas.
 func TestResultsFollowAllowedDecisions(t *testing.T) {
 	api, routes := newResultsServer(t)
 	if code, out := call(t, routes, "GET", constants.URLResults, ""); code != 200 || out["scenario"] != "prio_MRO" ||

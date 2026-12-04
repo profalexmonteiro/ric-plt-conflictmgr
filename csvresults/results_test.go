@@ -48,7 +48,7 @@ func TestNumpyMeanBlocks(t *testing.T) {
 	}
 }
 
-// reference is one scenario directory of the supplementary repository.
+// reference é um diretório de cenário do repositório suplementar.
 type reference struct {
 	dir   string
 	files map[string]string // kind -> path
@@ -97,9 +97,9 @@ func num(t *testing.T, s string) *float64 {
 	return &v
 }
 
-// replay feeds the inputs contained in the reference files (RAN events,
-// per-BS availability, user satisfaction, the cio/hyst/ttt decisions) to a
-// recorder in report mode and returns the produced files by kind.
+// replay alimenta um gravador no modo report com as entradas contidas nos
+// arquivos de referência (eventos da RAN, disponibilidade por BS, satisfação
+// dos usuários, decisões de cio/hyst/ttt) e devolve os arquivos produzidos por tipo.
 func replay(t *testing.T, ref reference, out string) map[string]string {
 	t.Helper()
 	cfg := DefaultConfig()
@@ -152,7 +152,7 @@ func replay(t *testing.T, ref reference, out string) map[string]string {
 			if row[0] != srow[0] {
 				t.Fatalf("time mismatch %s/%s", row[0], srow[0])
 			}
-			// The parameters in effect: what the CR Agent let through.
+			// Os parâmetros em vigor: o que o CR Agent deixou passar.
 			r.ObserveDecision(id, ParamCIO, row[3])
 			r.ObserveDecision(id, ParamHyst, row[4])
 			r.ObserveDecision(id, ParamTTT, row[5])
@@ -177,9 +177,9 @@ func replay(t *testing.T, ref reference, out string) map[string]string {
 	return got
 }
 
-// compare checks the produced files against the reference, byte for byte.
-// lb rows may differ by a few ulps at most maxLbULP times: the reference
-// simulator computed 2 of its 3003 lb values with another rounding
+// compare confere os arquivos produzidos contra a referência, byte a byte.
+// Linhas lb podem diferir em poucos ulps no máximo maxLbULP vezes: o simulador
+// de referência calculou 2 dos seus 3003 valores de lb com outro arredondamento
 // (no_CM t=668 s, prio_MLB t=519 s).
 func compare(t *testing.T, ref reference, got map[string]string, maxLbULP int) {
 	t.Helper()
@@ -234,15 +234,15 @@ func compare(t *testing.T, ref reference, got map[string]string, maxLbULP int) {
 	}
 }
 
-// The first 60 s of the "no_CM" run of the supplementary repository
-// (testdata/reference, see testdata/README.md) are reproduced exactly.
+// Os primeiros 60 s da execução "no_CM" do repositório suplementar
+// (testdata/reference, ver testdata/README.md) são reproduzidos exatamente.
 func TestReferenceExcerpt(t *testing.T) {
 	ref := loadReference(t, filepath.Join("testdata", "reference", "no_CM"))
 	compare(t, ref, replay(t, ref, t.TempDir()), 0)
 }
 
-// CMF_REFERENCE_RESULTS=<clone>/simulation_results checks all 78 files of the
-// three runs (no_CM, prio_MRO, prio_MLB).
+// CMF_REFERENCE_RESULTS=<clone>/simulation_results confere os 78 arquivos das
+// três execuções (no_CM, prio_MRO, prio_MLB).
 func TestReferenceFull(t *testing.T) {
 	root := os.Getenv("CMF_REFERENCE_RESULTS")
 	if root == "" {
@@ -304,7 +304,7 @@ func fileOf(t *testing.T, r *Recorder, kind string) string {
 	return lf(t, string(b))
 }
 
-// lf checks that every row ends with "\r\n" and returns the text with "\n".
+// lf confere que toda linha termina em "\r\n" e devolve o texto com "\n".
 func lf(t *testing.T, s string) string {
 	t.Helper()
 	if strings.Count(s, "\n") != strings.Count(s, "\r\n") {
@@ -485,7 +485,7 @@ func TestLearntCells(t *testing.T) {
 	}
 }
 
-// Event rows without a time use the elapsed time of the run.
+// Linhas de evento sem tempo usam o tempo decorrido da execução.
 func TestElapsedTime(t *testing.T) {
 	start := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 	cur := start
