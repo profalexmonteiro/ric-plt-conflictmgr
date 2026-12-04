@@ -2,6 +2,7 @@
 
 Sumário
 - Introdução
+- Arquitetura
 - Conflict Mitigation Framework (CMF)
 - Interface REST
 - Arquivos CSV de resultados
@@ -21,6 +22,97 @@ Por exemplo: um xApp MLB desloca a fronteira de handover de uma célula (CIO) pa
 carga enquanto, ao mesmo tempo, um xApp MRO altera a histerese / o time-to-trigger da mesma célula
 por causa de uma taxa alta de falhas de handover. Sem uma função de mitigação de conflitos, os
 usuários na borda da célula ficam em "ping-pong" entre as células.
+
+## Arquitetura
+
+```mermaid
+flowchart LR
+    subgraph ext["Fora do CM"]
+        XAPPS["xApps MRO / MLB<br/>(namespace ricxapp)"]
+        RAN["RAN<br/>(ns-3 nori-cmf.cc ou coletor de KPIs)"]
+        CFG[["configmap<br/>config-file.json (controls)"]]
+    end
+
+    subgraph cm["Conflict Manager (namespace ricplt)"]
+        MAIN["main<br/>xapp-frame, porta 8080"]
+        REST["procedures<br/>handlers REST"]
+
+        subgraph fw["cmf.Framework (pacote cmf)"]
+            CD["CD Agent<br/>DCD · ICD · ImCD"]
+            PMON["PMon<br/>linha de base EWMA"]
+            CR["CR Agent<br/>disabled · none · priority"]
+            MSG["messages<br/>templates DCD/ICD/ImCD"]
+        end
+
+        DB{{"cmf.Database<br/>(interface)"}}
+        MEM["memória<br/>db.backend = memory"]
+        SDLS["sdlstore<br/>db.backend = sdl"]
+        REC["csvresults.Recorder"]
+    end
+
+    REDIS[("SDL / dbaas<br/>Redis")]
+    CSV[/"CSVs no nó<br/>/var/lib/conflictmgr/results"/]
+
+    CFG --> MAIN
+    MAIN --> REST
+    XAPPS -- "POST /ric/v1/cmf/evaluate<br/>/ric/v1/cmf/control" --> REST
+    REST -- "veredito allowed / blocked" --> XAPPS
+    RAN -- "POST /ric/v1/cmf/pmdata" --> REST
+    RAN -. "POST /ric/v1/cmf/results/*" .-> REST
+    REST -- "EvaluateControl" --> CD
+    REST -- "HandlePMData" --> PMON
+    PMON -- "degradação (ImCD1)" --> CD
+    CD -- "sinais de conflito<br/>DCD5 · ICD7 · ImCD9" --> CR
+    CD --- MSG
+    CD --> DB
+    CR --> DB
+    DB --> MEM
+    DB --> SDLS
+    SDLS --> REDIS
+    REST -- "decisões permitidas<br/>(cio / hyst / ttt)" --> REC
+    REST -- "eventos e amostras" --> REC
+    REC --> CSV
+```
+
+- **`main`** lê a seção `controls` da configuração, abre o banco (`sdlstore` sobre o SDL da plataforma,
+  ou memória para testes), cria o `cmf.Framework` e o `csvresults.Recorder` e registra as rotas REST
+  no servidor HTTP do xapp-frame.
+- **`procedures`** traduz HTTP em chamadas ao framework: valida o JSON (máx. 64 KiB), aceita também
+  o formato legado dos xApps NORI e devolve o veredito. Quando uma decisão é permitida, informa o
+  novo cio / hyst / ttt ao gravador de resultados.
+- **`cmf`** é o CMF do artigo e só usa a biblioteca padrão: o CD Agent detecta (DCD e ICD antes da
+  ação; ImCD depois, a partir das degradações do PMon), o CR Agent resolve e as tabelas ficam atrás
+  da interface `cmf.Database`.
+- **`csvresults`** grava os CSVs no layout do repositório do artigo, juntando o que o CM sabe (decisões
+  em vigor, ping-pong, KPIs da rede) ao que só a RAN sabe (handovers, RLF, disponibilidade).
+
+Fluxo de uma decisão de controle (Figs. 3 e 4 do artigo):
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant X as xApp (MRO ou MLB)
+    participant R as procedures (REST)
+    participant CD as CD Agent
+    participant DB as Banco (SDL)
+    participant CR as CR Agent
+    participant E as e2term
+
+    X->>R: POST /ric/v1/cmf/evaluate (mensagem DCD1)
+    R->>CD: EvaluateControl
+    CD->>DB: grava a decisão (DCD2)
+    CD->>DB: decisões em vigor no mesmo alvo (DCD3/DCD4)
+    CD->>DB: Parameter Groups e alterações recentes (ICD2..ICD6)
+    CD-->>CR: conflitos diretos (DCD5) e indiretos (ICD7)
+    CR-->>R: veredito: allowed ou blocked (motivo)
+    Note over CR,DB: decisão bloqueada é removida das tabelas "Recently changed"
+    R-->>X: {"allowed": ..., "reason": ..., "conflicts": [...]}
+    alt allowed
+        X->>E: RIC Control Request (E2)
+    else blocked
+        X-->>X: descarta a decisão
+    end
+```
 
 ## Conflict Mitigation Framework (CMF)
 O módulo implementa o framework de C. Adamczyk e A. Kliks, *"Conflict Mitigation Framework
