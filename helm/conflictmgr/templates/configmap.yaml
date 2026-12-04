@@ -6,7 +6,7 @@ metadata:
   labels:
 {{ include "conflictmgr.labels" . | indent 4 }}
 data:
-  # xapp-frame configuration file of the Conflict Manager (CFG_FILE).
+  # Arquivo de configuração do xapp-frame para o Conflict Manager (CFG_FILE).
   config-file.json: |
     {
       "name": "conflictmgr",
@@ -21,7 +21,7 @@ data:
       "logger": {"level": {{ .Values.conflictmgr.logLevel }}},
       "controls": {{ .Values.conflictmgr.controls | toJson }}
     }
-  # The CM is reached over REST and exchanges no RMR message: static, empty route table.
+  # O CM é acessado por REST e não troca mensagens RMR: tabela de rotas estática e vazia.
   router.txt: |
     newrt|start
     newrt|end

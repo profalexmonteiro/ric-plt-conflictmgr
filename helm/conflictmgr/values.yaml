@@ -1,10 +1,10 @@
-# Conflict Manager of the Near-RT RIC platform (namespace ricplt), installed like the ric-dep
-# platform components (release r4-conflictmgr). deploy/deploy.sh wraps:
+# Conflict Manager da plataforma Near-RT RIC (namespace ricplt), instalado como os
+# componentes de plataforma do ric-dep (release r4-conflictmgr). deploy/deploy.sh executa:
 #   helm upgrade --install r4-conflictmgr helm/conflictmgr -n ricplt \
 #     --set conflictmgr.controls.cmf.mode=priority --set 'conflictmgr.controls.cmf.priority={MRO,MLB}'
-# conflictmgr.controls is the "controls" section of the configuration (ric-plt-conflictmgr/README.md).
-# Run a single replica: detection is serialised in the process.
-# resultsHostPath: node directory mounted at the same path; must equal controls.results.directory.
+# conflictmgr.controls é a seção "controls" da configuração (ver README.md).
+# Rode uma única réplica: a detecção é serializada dentro do processo.
+# resultsHostPath: diretório do nó montado no mesmo caminho; deve ser igual a controls.results.directory.
 conflictmgr:
   image:
     registry: 127.0.0.1:5001
@@ -19,7 +19,7 @@ conflictmgr:
   dbaasConfigMap: configmap-ricplt-dbaas-appconfig
   resultsHostPath: /var/lib/conflictmgr/results
   logLevel: 3
-  # Pod annotation; deploy/deploy.sh sets a new value on every run to restart the pod once.
+  # Anotação do pod; deploy/deploy.sh define um valor novo a cada execução para reiniciar o pod uma vez.
   deployId: ""
   controls:
     stateDuration: 5000
@@ -36,8 +36,8 @@ conflictmgr:
       implicitPenaltyMs: 0
       historySize: 256
       imcd:
-        # The evaluation of the paper runs DCD and ICD only ("ImCD is not applicable
-        # in the considered scenario"): PM data reported by the RAN is ignored.
+        # A avaliação do artigo usa só DCD e ICD ("ImCD is not applicable in the
+        # considered scenario"): os dados de PM informados pela RAN são ignorados.
         enabled: false
         retentionMs: 10000
         occurrenceWindowMs: 300000

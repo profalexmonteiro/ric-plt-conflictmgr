@@ -9,6 +9,7 @@ Sumário
 - Implantação na Near-RT RIC
 - Estrutura de pastas do projeto
 - Compilação e testes
+- Documentação de referência
 - Notas de projeto
 
 ## Introdução
@@ -212,6 +213,7 @@ do diretório pai.
 - `/procedures`: handlers REST, E2 guidance da Fase 1
 - `/config`: leitura de `controls` e configuração de exemplo
 - `/constants`: constantes e rotas
+- `/docs`: documentação de referência gerada (`docs/api/`) e o seu gerador (`docs/tools/godocgen`)
 
 ## Compilação e testes
 ```
@@ -219,6 +221,18 @@ go test ./cmf/ ./csvresults/ ./sdlstore/ ./procedures/ ./config/   # não precis
 go build ./main                                        # precisa dos headers/biblioteca RMR (cgo)
 docker build -t conflictmgr .                          # roda todos os testes (Go 1.19) e compila
 ```
+
+## Documentação de referência
+A documentação de cada pacote Go, gerada a partir dos comentários do código, fica em `docs/api/`:
+abra `docs/api/index.html` no navegador ou leia `docs/api/index.md` direto no GitHub. Depois de
+alterar o código, regenere com
+```
+docs/generate_docs.sh        # usa o Go local (>= 1.19) ou, sem ele, a imagem Docker golang:1.19
+```
+O gerador (`docs/tools/godocgen`) só lê o código-fonte com `go/doc`: não compila nada e não precisa
+do RMR. Ele é um módulo Go separado, por isso não entra no `go test ./...` nem na imagem do CM. O
+repositório O-RAN_CMF_NORI usa o mesmo gerador para incluir estes pacotes no seu site de
+documentação.
 
 ## Notas de projeto
 - O ponto de entrada gRPC da Fase 1 (`pkg/grpc` do xapp-frame) não existe em nenhuma versão

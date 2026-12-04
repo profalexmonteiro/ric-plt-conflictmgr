@@ -16,10 +16,10 @@ spec:
   template:
     metadata:
       annotations:
-        # A new configuration (e.g. another CR mode) restarts the pod.
+        # Uma configuração nova (p.ex. outro modo do CR) reinicia o pod.
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
         {{- with .Values.conflictmgr.deployId }}
-        # Set by deploy/deploy.sh: every installation starts a new pod (new image, new CSV files).
+        # Definido por deploy/deploy.sh: toda instalação inicia um pod novo (imagem nova, CSVs novos).
         conflictmgr/deploy-id: {{ . | quote }}
         {{- end }}
       labels:
