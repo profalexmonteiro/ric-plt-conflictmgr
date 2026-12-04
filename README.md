@@ -1,240 +1,244 @@
 ## Conflict Manager
 
-Table of contents
-- Introduction
+Sumário
+- Introdução
 - Conflict Mitigation Framework (CMF)
-- REST interface
-- CSV result files
-- Configuration
-- Deployment on the Near-RT RIC
-- Project folders structure
-- Building and testing
-- Design notes
+- Interface REST
+- Arquivos CSV de resultados
+- Configuração
+- Implantação na Near-RT RIC
+- Estrutura de pastas do projeto
+- Compilação e testes
+- Notas de projeto
 
-## Introduction
-This module is the Conflict Mitigation (CM) component of the Near-RT RIC. It identifies
-overlapping or conflicting RAN control decisions of multiple xApps and decides which of them
-take effect.
+## Introdução
+Este módulo é o componente de Mitigação de Conflitos (CM, *Conflict Mitigation*) da Near-RT RIC.
+Ele identifica decisões de controle da RAN sobrepostas ou conflitantes de vários xApps e decide
+quais delas entram em vigor.
 
-E.g., an MLB xApp moves the handover boundary of a cell (CIO) to relieve its load while an MRO
-xApp, at the same time, changes the hysteresis / time-to-trigger of the same cell because of a
-high handover failure rate. Without a conflict mitigation function the users at the cell edge are
-"ping-ponged" between the cells.
+Por exemplo: um xApp MLB desloca a fronteira de handover de uma célula (CIO) para aliviar a sua
+carga enquanto, ao mesmo tempo, um xApp MRO altera a histerese / o time-to-trigger da mesma célula
+por causa de uma taxa alta de falhas de handover. Sem uma função de mitigação de conflitos, os
+usuários na borda da célula ficam em "ping-pong" entre as células.
 
 ## Conflict Mitigation Framework (CMF)
-The module implements the framework of C. Adamczyk and A. Kliks, *"Conflict Mitigation Framework
-and Conflict Detection in O-RAN Near-RT RIC"*, IEEE Communications Magazine, Dec. 2023
-(DOI 10.1109/MCOM.018.2200752), with the message templates of its supplementary material
+O módulo implementa o framework de C. Adamczyk e A. Kliks, *"Conflict Mitigation Framework
+and Conflict Detection in O-RAN Near-RT RIC"*, IEEE Communications Magazine, dez. 2023
+(DOI 10.1109/MCOM.018.2200752), com os templates de mensagem do seu material suplementar
 (https://github.com/czezy/O-RAN_CMF_CM2023, `json_messages/`).
 
-| Paper (Fig. 2)                       | Code |
-|--------------------------------------|------|
-| CD Agent - Direct Conflict Detection (DCD), pre-action | `cmf/cdagent.go` `DetectDirect` |
-| CD Agent - Indirect Conflict Detection (ICD), pre-action | `cmf/cdagent.go` `DetectIndirect` |
-| CD Agent - Implicit Conflict Detection (ImCD), post-action | `cmf/cdagent.go` `DetectImplicit` |
+| Artigo (Fig. 2)                      | Código |
+|--------------------------------------|--------|
+| CD Agent - Direct Conflict Detection (DCD), pré-ação | `cmf/cdagent.go` `DetectDirect` |
+| CD Agent - Indirect Conflict Detection (ICD), pré-ação | `cmf/cdagent.go` `DetectIndirect` |
+| CD Agent - Implicit Conflict Detection (ImCD), pós-ação | `cmf/cdagent.go` `DetectImplicit` |
 | Performance Monitoring (PMon) | `cmf/pmon.go` |
 | CR Agent | `cmf/cragent.go` |
-| Near-RT RIC Database via SDL | `cmf/database.go` (interface, in-memory), `sdlstore/` (SDL) |
-| "Recently changed parameters" | table `RecentlyChangedParameters` |
-| "Parameter Group definitions" | table `ParameterGroups` |
-| "Recently changed Parameter Groups" | table `RecentlyChangedParameterGroups` |
-| RAN KPI degradation occurrences | table `RANKPIDegradationOccurences` (template spelling) |
-| Message templates | `cmf/messages.go` |
+| Banco de dados da Near-RT RIC via SDL | `cmf/database.go` (interface, em memória), `sdlstore/` (SDL) |
+| "Recently changed parameters" | tabela `RecentlyChangedParameters` |
+| "Parameter Group definitions" | tabela `ParameterGroups` |
+| "Recently changed Parameter Groups" | tabela `RecentlyChangedParameterGroups` |
+| Ocorrências de degradação de KPI da RAN | tabela `RANKPIDegradationOccurences` (grafia do template) |
+| Templates de mensagem | `cmf/messages.go` |
 
-Every step of the message flows of Figs. 3 and 4 (DCD1..DCD5, ICD1..ICD7, ImCD1..ImCD9) is
-emitted to a tracer with its label. The unit tests replay the three flows with the decisions of
-the reference templates and compare each emitted message with the template file
-(`cmf/testdata/json_messages`, copied from the supplementary repository).
+Cada passo dos fluxos de mensagens das Figs. 3 e 4 (DCD1..DCD5, ICD1..ICD7, ImCD1..ImCD9) é
+emitido para um tracer com o seu rótulo. Os testes unitários reproduzem os três fluxos com as
+decisões dos templates de referência e comparam cada mensagem emitida com o arquivo do template
+(`cmf/testdata/json_messages`, copiado do repositório suplementar).
 
-Detection logic, as defined in the paper:
-- **DCD**: every control message is stored (DCD2), then compared with all currently effective
-  decisions (timestamp <= now <= timestamp + controlTimespan) of other xApps; sharing the control
-  target and the parameter is a direct conflict (DCD5).
-- **ICD**: the target parameter is mapped onto the Parameter Groups (ICD2/ICD3); when it belongs
-  to at least one, the message is noted against them (ICD4) and compared with the recent changes
-  of those groups (ICD5/ICD6); an effective decision of another xApp on the same target and group,
-  but on a different parameter, is an indirect conflict (ICD7). Same parameter is left to DCD.
-- **ImCD**: triggered by PMon signalling a KPI degradation in PM data (ImCD1). It reuses the data
-  of DCD and ICD (ImCD2..ImCD5), takes the decisions in effect at the degradation instant on
-  targets of the reporting node, and keeps those on parameters / Parameter Groups modified by many
-  messages (>= `minDecisions`, from >= 2 xApps). The correlation is stored (ImCD6); when the
-  number of stored occurrences of the same KPI and the same xApp/parameter set reaches
-  `occurrenceThreshold` (ImCD7/ImCD8) the implicit conflict is signalled (ImCD9) and those
-  occurrences are removed.
-  `imcd.enabled: false` turns ImCD off (PM data is accepted and ignored). The evaluation of the
-  paper uses DCD and ICD only ("ImCD is not applicable in the considered scenario"), so the Helm
-  chart `helm/conflictmgr` installs the CM with ImCD off; the default of the binary is on.
+Lógica de detecção, como definida no artigo:
+- **DCD**: toda mensagem de controle é armazenada (DCD2) e comparada com todas as decisões em vigor
+  (timestamp <= agora <= timestamp + controlTimespan) de outros xApps; compartilhar o alvo do
+  controle e o parâmetro é um conflito direto (DCD5).
+- **ICD**: o parâmetro alvo é mapeado nos Parameter Groups (ICD2/ICD3); quando pertence a pelo
+  menos um, a mensagem é anotada nesses grupos (ICD4) e comparada com as alterações recentes deles
+  (ICD5/ICD6); uma decisão em vigor de outro xApp no mesmo alvo e grupo, mas em outro parâmetro, é
+  um conflito indireto (ICD7). O mesmo parâmetro fica a cargo do DCD.
+- **ImCD**: disparado quando o PMon sinaliza uma degradação de KPI nos dados de PM (ImCD1). Reutiliza
+  os dados do DCD e do ICD (ImCD2..ImCD5), toma as decisões em vigor no instante da degradação sobre
+  alvos do nó que informou os dados e mantém as que atuam sobre parâmetros / Parameter Groups
+  modificados por muitas mensagens (>= `minDecisions`, de >= 2 xApps). A correlação é armazenada
+  (ImCD6); quando o número de ocorrências armazenadas do mesmo KPI e do mesmo conjunto de
+  xApps/parâmetros atinge `occurrenceThreshold` (ImCD7/ImCD8), o conflito implícito é sinalizado
+  (ImCD9) e essas ocorrências são removidas.
+  `imcd.enabled: false` desliga o ImCD (os dados de PM são aceitos e ignorados). A avaliação do
+  artigo usa apenas DCD e ICD ("ImCD is not applicable in the considered scenario"), por isso o chart
+  Helm `helm/conflictmgr` instala o CM com o ImCD desligado; o padrão do binário é ligado.
 
-Conflict resolution (the paper leaves it open and evaluates prioritisation):
-- `disabled`: "CMF disabled", no detection, every decision takes effect;
-- `none`: conflicts detected and reported, every decision takes effect in the order provided;
-- `priority`: "prioritize MRO" / "prioritize MLB" generalised to an ordered list. A decision
-  conflicting with an effective decision of a strictly higher-priority xApp is blocked; the
-  decisions of the prioritised xApp always take effect. A blocked decision is removed from the
-  "Recently changed" tables, since it never reaches the RAN.
-- implicit conflicts cannot be prevented (post-action); with `implicitPenaltyMs` > 0 the
-  lower-priority xApps involved are blocked on the involved targets for that period.
+Resolução de conflitos (o artigo deixa em aberto e avalia a priorização):
+- `disabled`: "CMF disabled", sem detecção; toda decisão entra em vigor;
+- `none`: conflitos detectados e informados; toda decisão entra em vigor na ordem recebida;
+- `priority`: "prioritize MRO" / "prioritize MLB" generalizado para uma lista ordenada. Uma decisão
+  que conflita com uma decisão em vigor de um xApp de prioridade estritamente maior é bloqueada; as
+  decisões do xApp priorizado sempre entram em vigor. Uma decisão bloqueada é removida das tabelas
+  "Recently changed", já que nunca chega à RAN.
+- conflitos implícitos não podem ser evitados (pós-ação); com `implicitPenaltyMs` > 0 os xApps de
+  menor prioridade envolvidos ficam bloqueados nos alvos envolvidos durante esse período.
 
-## REST interface
-Served on the `http` port of the xapp-frame (default 8080).
+## Interface REST
+Servida na porta `http` do xapp-frame (padrão 8080).
 
-| Method | Path | Body | Answer |
-|--------|------|------|--------|
-| POST | `/ric/v1/cmf/control` | control message (DCD1) | verdict |
-| POST | `/ric/v1/cmf/evaluate` | control message, or `{"source","cellId","parameterId","value"}` | verdict |
-| POST | `/ric/v1/cmf/pmdata` | PM data (ImCD1) | `{"conflicts": [ImCD9...]}` |
-| GET / PUT | `/ric/v1/cmf/parametergroups` | list of groups or ICD3 table | ICD3 table |
-| GET | `/ric/v1/cmf/conflicts` | | recent DCD5 / ICD7 / ImCD9 signals |
-| GET | `/ric/v1/cmf/tables/<table>` | | FetchAll view (DCD4, ICD3, ICD6, ImCD8) |
-| POST | `/ric/v1/conflictmgr/e2guidance` | Phase 1 E2 guidance request | Phase 1 response |
+| Método | Caminho | Corpo | Resposta |
+|--------|---------|-------|----------|
+| POST | `/ric/v1/cmf/control` | mensagem de controle (DCD1) | veredito |
+| POST | `/ric/v1/cmf/evaluate` | mensagem de controle, ou `{"source","cellId","parameterId","value"}` | veredito |
+| POST | `/ric/v1/cmf/pmdata` | dados de PM (ImCD1) | `{"conflicts": [ImCD9...]}` |
+| GET / PUT | `/ric/v1/cmf/parametergroups` | lista de grupos ou tabela ICD3 | tabela ICD3 |
+| GET | `/ric/v1/cmf/conflicts` | | sinais DCD5 / ICD7 / ImCD9 recentes |
+| GET | `/ric/v1/cmf/tables/<tabela>` | | visão FetchAll (DCD4, ICD3, ICD6, ImCD8) |
+| POST | `/ric/v1/conflictmgr/e2guidance` | requisição de E2 guidance da Fase 1 | resposta da Fase 1 |
 
-Control message (all values are strings, as in the templates; `controlTimespan` in ms;
-exactly one of `targetCell` / `targetUE` / `targetBearer`; `command`, `timestamp` and
-`controlTimespan` are optional and default to `Modify`, the reception time and
+Mensagem de controle (todos os valores são strings, como nos templates; `controlTimespan` em ms;
+exatamente um entre `targetCell` / `targetUE` / `targetBearer`; `command`, `timestamp` e
+`controlTimespan` são opcionais e assumem `Modify`, o instante de recepção e
 `defaultControlTimespanMs`):
 ```json
 {"source": "MRO", "command": "Modify", "targetParameter": "HOHysteresis", "targetValue": "1.5",
  "targetCell": "20", "timestamp": "Thu Dec 03 23:45:46.667 2026", "controlTimespan": "500"}
 ```
-Verdict:
+Veredito:
 ```json
 {"allowed": false, "recordId": "...",
  "reason": "ICD indirect conflict with MRO's 'HOHysteresis'=1.5 on Cell:20 (prioritized: MRO)",
  "conflicts": [{"source": "ICD", "command": "Notify", "conflictType": "indirect", "groupName": "CellAffectHandoverBoundary", "decisions": [...]}]}
 ```
-The legacy `parameterId` values are those of the NORI scenario: 1 = `HOMeasurementOffset` (CIO),
-2 = `HOHysteresis`, 3 = `HOTimeToTrigger`. Malformed requests get HTTP 400; bodies are limited to
-64 KiB.
+Os valores legados de `parameterId` são os do cenário NORI: 1 = `HOMeasurementOffset` (CIO),
+2 = `HOHysteresis`, 3 = `HOTimeToTrigger`. Requisições malformadas recebem HTTP 400; os corpos são
+limitados a 64 KiB.
 
-The paper routes every RAN control message through the CM component. With the current Near-RT
-RIC Message Infrastructure this is done cooperatively: the xApp submits each decision to
-`/ric/v1/cmf/control` (or `/evaluate`) and only sends the E2 RIC Control Request when the verdict
-is `allowed`.
+O artigo encaminha toda mensagem de controle da RAN pelo componente CM. Com a Message Infrastructure
+atual da Near-RT RIC isso é feito de forma cooperativa: o xApp submete cada decisão a
+`/ric/v1/cmf/control` (ou `/evaluate`) e só envia o E2 RIC Control Request quando o veredito é
+`allowed`.
 
-## CSV result files
-The CM writes the result files of the paper's evaluation in the exact layout of the
-`simulation_results` directory of the supplementary repository (package `csvresults`):
+## Arquivos CSV de resultados
+O CM grava os arquivos de resultados da avaliação do artigo exatamente no layout do diretório
+`simulation_results` do repositório suplementar (pacote `csvresults`):
 ```
-results/<scenario>/<kind>_<Wed_Aug_3_16-34-11_2022>_<usersPerBS>_<tag>.csv
+results/<cenário>/<tipo>_<Wed_Aug_3_16-34-11_2022>_<usuáriosPorBS>_<tag>.csv
 ```
-| Scenario / tag | CR mode |
-|----------------|---------|
-| `no_CM` / `MROMLB` | `disabled` or `none` (no conflict resolution) |
-| `prio_MRO` / `prioMRO` | `priority`, MRO first |
-| `prio_MLB` / `prioMLB` | `priority`, MLB first |
+| Cenário / tag | Modo do CR |
+|---------------|------------|
+| `no_CM` / `MROMLB` | `disabled` ou `none` (sem resolução de conflitos) |
+| `prio_MRO` / `prioMRO` | `priority`, MRO primeiro |
+| `prio_MLB` / `prioMLB` | `priority`, MLB primeiro |
 
-| File | Columns | Source |
-|------|---------|--------|
-| `avail` | `time,availability` | mean BS availability (numpy mean of the bs values) |
-| `lb` | `time,lb ratio` | Jain's fairness index of the BS loads (1 - availability) |
-| `satis` | `time,satisfaction` | mean user satisfaction reported by the RAN (`nan`: no user) |
-| `bs-<id>` | `time,current bs,availability,cio,hyst,ttt` | availability reported by the RAN; cio / hyst / ttt = last `HOMeasurementOffset` / `HOHysteresis` / `HOTimeToTrigger` decision **allowed by the CM** |
-| `ho` | `time,previous bs,current bs,user,conn_sinr,x pos,y pos` | handover events of the RAN |
-| `pp` | `time,current bs,user,conn_sinr,x pos,y pos,ho pp time` | derived by the CM: handover back to the previous BS within `pingPongPeriodMs` (10 s) |
-| `rlf` | `time,current bs,user,conn_sinr,x pos,y pos` | RLF events of the RAN |
-| `cb` | `time,user,x pos,y pos` | call blockade events of the RAN |
+| Arquivo | Colunas | Origem |
+|---------|---------|--------|
+| `avail` | `time,availability` | disponibilidade média das BSs (média do numpy dos valores bs) |
+| `lb` | `time,lb ratio` | índice de justiça de Jain das cargas das BSs (1 - disponibilidade) |
+| `satis` | `time,satisfaction` | satisfação média dos usuários informada pela RAN (`nan`: nenhum usuário) |
+| `bs-<id>` | `time,current bs,availability,cio,hyst,ttt` | disponibilidade informada pela RAN; cio / hyst / ttt = última decisão de `HOMeasurementOffset` / `HOHysteresis` / `HOTimeToTrigger` **permitida pelo CM** |
+| `ho` | `time,previous bs,current bs,user,conn_sinr,x pos,y pos` | eventos de handover da RAN |
+| `pp` | `time,current bs,user,conn_sinr,x pos,y pos,ho pp time` | deduzido pelo CM: handover de volta à BS anterior em até `pingPongPeriodMs` (10 s) |
+| `rlf` | `time,current bs,user,conn_sinr,x pos,y pos` | eventos de RLF da RAN |
+| `cb` | `time,user,x pos,y pos` | eventos de bloqueio de chamada da RAN |
 
-Format as in the reference: Python `repr` floats (`1.0`, `0.08`, `nan`), `\r\n` line endings,
-file timestamp of `time.ctime()`. The CM does not see the users, so the RAN (ns-3 scenario or a KPI
-collector) reports what only it knows:
+Formato igual ao da referência: números reais como o `repr` do Python (`1.0`, `0.08`, `nan`),
+fim de linha `\r\n`, carimbo de tempo do arquivo no formato de `time.ctime()`. O CM não enxerga os
+usuários, então a RAN (cenário ns-3 ou um coletor de KPIs) informa o que só ela sabe:
 ```
 POST /ric/v1/cmf/results/events   [{"type":"handover","time":17.14,"user":235,"previousBs":6,"currentBs":9,"connSinr":-22.3,"x":2729.2,"y":369.5},
                                    {"type":"rlf","time":18.24,"user":351,"currentBs":11,"connSinr":-17.4,"x":-924.7,"y":-1068.6},
                                    {"type":"callBlockade","time":19.24,"user":258,"x":2672.4,"y":126.9}]
 POST /ric/v1/cmf/results/samples  {"time":150.0,"cells":[{"id":1,"availability":0.16}, ...],"satisfaction":0.95}
-# sent by the ns-3 scenario nori-cmf.cc with --cmUrl=http://<CM>:8080
-GET  /ric/v1/cmf/results          current run (directory, files, rows)
-POST /ric/v1/cmf/results/restart  close the files, start a new run (time back to 0)
+# enviados pelo cenário ns-3 nori-cmf.cc com --cmUrl=http://<CM>:8080
+GET  /ric/v1/cmf/results          execução corrente (diretório, arquivos, linhas)
+POST /ric/v1/cmf/results/restart  fecha os arquivos e inicia uma nova execução (tempo volta a 0)
 ```
-`time` is the simulation time in s; omitted, the CM uses the time since the start of the run.
-With `sampling: timer` (default) the CM polls every `sampleIntervalMs` like the reference simulator
-(rows `0.0`, `1.0`, `2.0`, ... with the last reported values, `nan` before the first report);
-with `sampling: report` it writes one row per `/samples` request, stamped with its `time`.
+`time` é o tempo de simulação em s; se omitido, o CM usa o tempo desde o início da execução.
+Com `sampling: timer` (padrão) o CM faz uma leitura a cada `sampleIntervalMs`, como o simulador de
+referência (linhas `0.0`, `1.0`, `2.0`, ... com os últimos valores informados, `nan` antes do
+primeiro relatório); com `sampling: report` ele grava uma linha por requisição `/samples`, com o
+`time` dela.
 
-Verification (`csvresults/results_test.go`): replaying the inputs contained in the 78 reference
-files (events, per-BS availability, satisfaction, cio/hyst/ttt decisions) reproduces all of them
-byte for byte, except 2 of the 3003 `lb` values (no_CM t=668 s, prio_MLB t=519 s), which the
-reference simulator rounded differently (2 ulp). The first 60 s of `no_CM` are part of the unit
-tests; for the full check set `CMF_REFERENCE_RESULTS=<clone>/simulation_results`.
+Verificação (`csvresults/results_test.go`): reproduzir as entradas contidas nos 78 arquivos de
+referência (eventos, disponibilidade por BS, satisfação, decisões de cio/hyst/ttt) gera todos eles
+byte a byte, exceto 2 dos 3003 valores de `lb` (no_CM t=668 s, prio_MLB t=519 s), que o simulador
+de referência arredondou de outra forma (2 ulp). Os primeiros 60 s de `no_CM` fazem parte dos testes
+unitários; para a verificação completa, defina `CMF_REFERENCE_RESULTS=<clone>/simulation_results`.
 
-## Configuration
-`controls` section of the xapp-frame configuration file, see `config/config-file.json`:
-`stateDuration`, `db.backend` (`sdl` | `memory`), `db.namespace`, and `cmf.*` (`mode`,
+## Configuração
+Seção `controls` do arquivo de configuração do xapp-frame, ver `config/config-file.json`:
+`stateDuration`, `db.backend` (`sdl` | `memory`), `db.namespace`, e `cmf.*` (`mode`,
 `priority`, `defaultControlTimespanMs`, `maxClockSkewMs`, `implicitPenaltyMs`, `historySize`,
-`imcd.*`, `pmon.*`, `parameterGroups`), and `results.*` (`enabled`, `directory`, `scenario`, `tag`,
+`imcd.*`, `pmon.*`, `parameterGroups`), e `results.*` (`enabled`, `directory`, `scenario`, `tag`,
 `xapps`, `usersPerBS`, `cells`, `sampling`, `sampleIntervalMs`, `pingPongPeriodMs`,
-`initial.{cio,hyst,ttt}`). Unset values keep the defaults of `cmf.DefaultConfig()` and
-`csvresults.DefaultConfig()` (19 cells `1`..`19`, 20 users per BS, initial cio 0.0 / hyst 1.0 / ttt 0.08
-as in the reference files).
-`parameterGroups` seeds the `ParameterGroups` table only when it is empty; afterwards use
-`PUT /ric/v1/cmf/parametergroups`. Changes of the file need a restart.
+`initial.{cio,hyst,ttt}`). Valores não definidos mantêm os padrões de `cmf.DefaultConfig()` e
+`csvresults.DefaultConfig()` (19 células `1`..`19`, 20 usuários por BS, cio 0.0 / hyst 1.0 / ttt 0.08
+iniciais, como nos arquivos de referência).
+`parameterGroups` popula a tabela `ParameterGroups` apenas quando ela está vazia; depois disso, use
+`PUT /ric/v1/cmf/parametergroups`. Alterações no arquivo exigem reinício.
 
-xapp-frame reads port numbers as JSON numbers (floats) and picks the parser from the file
-extension: in a `.yaml` file write the ports as `8080.0` / `4560.0`.
+O xapp-frame lê os números de porta como números JSON (floats) e escolhe o parser pela extensão do
+arquivo: num arquivo `.yaml`, escreva as portas como `8080.0` / `4560.0`.
 
-## Deployment on the Near-RT RIC
-The CM is a component of the Near-RT RIC platform (Fig. 2 of the paper), so it is installed in
-the `ricplt` namespace like the ric-dep components (e2mgr, submgr, ...), from the Helm chart
+## Implantação na Near-RT RIC
+O CM é um componente da plataforma Near-RT RIC (Fig. 2 do artigo), por isso é instalado no
+namespace `ricplt`, como os componentes do ric-dep (e2mgr, submgr, ...), a partir do chart Helm
 `helm/conflictmgr` (release `r4-conflictmgr`):
 ```
-deploy/deploy.sh                                   # build (runs the tests), push, install
-deploy/deploy.sh --skip-build --mode disabled      # scenario no_CM
+deploy/deploy.sh                                   # compila (roda os testes), envia a imagem, instala
+deploy/deploy.sh --skip-build --mode disabled      # cenário no_CM
 deploy/deploy.sh --skip-build --mode priority --priority MRO,MLB   # prio_MRO (MLB,MRO: prio_MLB)
 ```
-- Kubernetes objects: `deployment-ricplt-conflictmgr`, `service-ricplt-conflictmgr-http` (8080) and
+- Objetos do Kubernetes: `deployment-ricplt-conflictmgr`, `service-ricplt-conflictmgr-http` (8080) e
   `service-ricplt-conflictmgr-rmr` (4560/4561), configmaps `configmap-ricplt-conflictmgr-appconfig`
-  (`config-file.json`, `router.txt`) and `configmap-ricplt-conflictmgr-env`; the SDL settings come
-  from `configmap-ricplt-dbaas-appconfig`, as for the other platform components.
-- `conflictmgr.controls` in `helm/conflictmgr/values.yaml` is the `controls` section above; `--mode` /
-  `--priority` override `controls.cmf` with `helm --set`, so one chart serves every scenario. The
-  configuration is mounted at `/opt/ric/config/config-file.json` (`CFG_FILE`); a change restarts the pod.
-- The xApps (namespace `ricxapp`) reach the CM over REST at
-  `http://service-ricplt-conflictmgr-http.ricplt:8080` (the default `CMF_EVALUATE_URL` of xApp-MRO
-  and xApp-MLB). The CM sends and receives no RMR message (empty static route table); it does not
-  register with the appmgr, which only tracks xApps.
-- The CSV results go to the node directory `/var/lib/conflictmgr/results/<scenario>/` (hostPath
-  mounted at the same path, `conflictmgr.resultsHostPath`), with `sampling: report` (the RAN stamps
-  every sample with the simulation time). The files belong to root.
-- Remove it with `helm uninstall r4-conflictmgr -n ricplt`.
+  (`config-file.json`, `router.txt`) e `configmap-ricplt-conflictmgr-env`; as configurações do SDL
+  vêm de `configmap-ricplt-dbaas-appconfig`, como nos demais componentes da plataforma.
+- `conflictmgr.controls` em `helm/conflictmgr/values.yaml` é a seção `controls` acima; `--mode` /
+  `--priority` sobrescrevem `controls.cmf` com `helm --set`, de modo que um único chart atende a
+  todos os cenários. A configuração é montada em `/opt/ric/config/config-file.json` (`CFG_FILE`);
+  uma alteração reinicia o pod.
+- Os xApps (namespace `ricxapp`) acessam o CM por REST em
+  `http://service-ricplt-conflictmgr-http.ricplt:8080` (o `CMF_EVALUATE_URL` padrão do xApp-MRO
+  e do xApp-MLB). O CM não envia nem recebe mensagens RMR (tabela de rotas estática vazia) e não se
+  registra no appmgr, que só acompanha xApps.
+- Os resultados CSV vão para o diretório do nó `/var/lib/conflictmgr/results/<cenário>/` (hostPath
+  montado no mesmo caminho, `conflictmgr.resultsHostPath`), com `sampling: report` (a RAN carimba
+  cada amostra com o tempo de simulação). Os arquivos pertencem ao root.
+- Para remover: `helm uninstall r4-conflictmgr -n ricplt`.
 
-The whole experiment of the paper (CM, xApps, ns-3, results) is run by `run_experiment.sh` in the
-parent directory.
+O experimento completo do artigo (CM, xApps, ns-3, resultados) é executado pelo `run_experiment.sh`
+do diretório pai.
 
-## Project folder structure
-- `/main`: entry point (xapp-frame, SDL, REST routes)
-- `/cmf`: the framework (CD Agent, PMon, CR Agent, messages, database interface), standard library only
-- `/csvresults`: CSV result files in the layout of the reference repository
-- `/helm/conflictmgr`: Helm chart of the platform component (namespace ricplt)
-- `/deploy`: deploy script (build, push, helm upgrade --install)
-- `/sdlstore`: CMF tables on SDL (one namespace per table: `<db.namespace>.<table>`)
-- `/procedures`: REST handlers, Phase 1 E2 guidance
-- `/config`: `controls` parsing and example configuration
-- `/constants`: constants and routes
+## Estrutura de pastas do projeto
+- `/main`: ponto de entrada (xapp-frame, SDL, rotas REST)
+- `/cmf`: o framework (CD Agent, PMon, CR Agent, mensagens, interface do banco de dados), apenas biblioteca padrão
+- `/csvresults`: arquivos CSV de resultados no layout do repositório de referência
+- `/helm/conflictmgr`: chart Helm do componente de plataforma (namespace ricplt)
+- `/deploy`: script de implantação (build, push, helm upgrade --install)
+- `/sdlstore`: tabelas do CMF no SDL (um namespace por tabela: `<db.namespace>.<tabela>`)
+- `/procedures`: handlers REST, E2 guidance da Fase 1
+- `/config`: leitura de `controls` e configuração de exemplo
+- `/constants`: constantes e rotas
 
-## Building and testing
+## Compilação e testes
 ```
-go test ./cmf/ ./csvresults/ ./sdlstore/ ./procedures/ ./config/   # no RMR needed
-go build ./main                                        # needs the RMR headers/library (cgo)
-docker build -t conflictmgr .                          # runs all tests (Go 1.19), then builds
+go test ./cmf/ ./csvresults/ ./sdlstore/ ./procedures/ ./config/   # não precisa de RMR
+go build ./main                                        # precisa dos headers/biblioteca RMR (cgo)
+docker build -t conflictmgr .                          # roda todos os testes (Go 1.19) e compila
 ```
 
-## Design notes
-- The Phase 1 gRPC entry point (`pkg/grpc` of the xapp-frame) does not exist in any released
-  xapp-frame (v0.9.16 .. v0.9.22, master), so the Phase 1 module could not be built. Its
-  E2 guidance request is served over REST by the CMF (`procedures/e2guidance.go`); the SLICE
-  resource type is not a CMF control target (users, cells, bearers) and is rejected.
-- Detection is serialised by a mutex: run a single replica.
-- Message timestamps further than `maxClockSkewMs` from the CM clock are replaced by the
-  reception time, so a wrong xApp clock cannot keep a decision effective forever.
-- The PMon is statistical (EWMA baseline per node and KPI, relative threshold; degraded samples
-  do not update the baseline). The paper allows AI/ML-based detection as well.
-- ImCD scopes PM data to its node: a decision is correlated with PM data of node N when its target
-  id is N or starts with N followed by `-`, `:`, `.`, `/` or `_` ("000-000-000" owns
-  "000-000-000-000001"; in NORI node "1" is cell "1" and does not own cell "12").
-- The PM data input is the ImCD1 template (VES perfStream-like JSON). E2SM-KPM indications are not
-  decoded here; a KPM-subscribed component has to forward them in that format.
-- The CSV files are written under the working directory (`/conflict/results` in the image, a
-  `VOLUME`): mount a persistent volume to keep them. Rows are flushed after every request and
-  poll; ids are restricted to `[A-Za-z0-9_-]` (no CSV formula or path injection).
-- The REST interface is unauthenticated, like the other Near-RT RIC REST endpoints: restrict it
-  with a Kubernetes NetworkPolicy to the xApps namespace.
+## Notas de projeto
+- O ponto de entrada gRPC da Fase 1 (`pkg/grpc` do xapp-frame) não existe em nenhuma versão
+  publicada do xapp-frame (v0.9.16 .. v0.9.22, master), então o módulo da Fase 1 não podia ser
+  compilado. A sua requisição de E2 guidance é atendida por REST pelo CMF (`procedures/e2guidance.go`);
+  o tipo de recurso SLICE não é um alvo de controle do CMF (usuários, células, bearers) e é recusado.
+- A detecção é serializada por um mutex: rode uma única réplica.
+- Timestamps de mensagem mais distantes que `maxClockSkewMs` do relógio do CM são substituídos pelo
+  instante de recepção, para que um relógio errado num xApp não mantenha uma decisão em vigor para
+  sempre.
+- O PMon é estatístico (linha de base EWMA por nó e KPI, limiar relativo; amostras degradadas não
+  atualizam a linha de base). O artigo também admite detecção baseada em IA/ML.
+- O ImCD restringe os dados de PM ao seu nó: uma decisão é correlacionada com dados de PM do nó N
+  quando o id do seu alvo é N ou começa com N seguido de `-`, `:`, `.`, `/` ou `_` ("000-000-000"
+  contém "000-000-000-000001"; no NORI o nó "1" é a célula "1" e não contém a célula "12").
+- A entrada de dados de PM é o template ImCD1 (JSON no estilo VES perfStream). Indicações E2SM-KPM
+  não são decodificadas aqui; um componente inscrito no KPM precisa encaminhá-las nesse formato.
+- Os arquivos CSV são gravados sob o diretório de trabalho (`/conflict/results` na imagem, um
+  `VOLUME`): monte um volume persistente para mantê-los. As linhas são descarregadas no disco após
+  cada requisição e leitura; os ids são restritos a `[A-Za-z0-9_-]` (sem injeção de fórmula CSV ou
+  de caminho).
+- A interface REST não tem autenticação, como os demais endpoints REST da Near-RT RIC: restrinja-a ao
+  namespace dos xApps com uma NetworkPolicy do Kubernetes.
